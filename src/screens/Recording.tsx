@@ -1,0 +1,414 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useApp } from "@/state/AppContext";
+import { getProject, saveSession, savePhoto } from "@/lib/store/db";
+import { newId } from "@/lib/defaults";
+import {
+  DeviceSensorSource,
+  SimulatedSensorSource,
+  hasRealMotionSensors,
+  type SensorSource,
+} from "@/lib/sensors/stream";
+import { requestMotion } from "@/lib/sensors/permissions";
+import { Recorder, type LiveTelemetry, type PhotoCapture } from "@/lib/recording/recorder";
+import { startCamera, startSimulatedCamera, type CameraController } from "@/lib/recording/camera";
+import { analyzeSession } from "@/lib/recording/analysis";
+import { planShot, DEFAULT_MOUNT } from "@/lib/core/geometry";
+import { estimateSampleHz } from "@/lib/recording/analysis";
+import { classifyIri, CONDITION_LABEL, type ConditionClass } from "@/lib/core/iri";
+import { fixQuality, formatStationing } from "@/lib/core/geo";
+import type { Project, Arah, SessionMeta, PhotoMeta } from "@/lib/store/types";
+import type { BumpEvent } from "@/lib/core/bumps";
+import { MapCanvas, type MapPoint } from "@/components/MapCanvas";
+import { LiveChart, type LiveChartHandle } from "@/components/LiveChart";
+import type { Nav } from "./nav";
+
+const CONDITION_COLOR: Record<ConditionClass, string> = {
+  baik: "#35c08c",
+  sedang: "#e7ae43",
+  rusak_ringan: "#e97f3f",
+  rusak_berat: "#eb5b4c",
+};
+
+export function Recording({
+  nav,
+  projectId,
+  arah,
+  lajur,
+}: {
+  nav: Nav;
+  projectId: string;
+  arah: Arah;
+  lajur: string;
+}) {
+  const { vault, identity, settings, calibration } = useApp();
+  const [project, setProject] = useState<Project | null>(null);
+  const [phase, setPhase] = useState<"idle" | "recording" | "saving">("idle");
+  const [tele, setTele] = useState<LiveTelemetry | null>(null);
+  const [points, setPoints] = useState<MapPoint[]>([]);
+  const [flash, setFlash] = useState<BumpEvent | null>(null);
+  const [battery, setBattery] = useState<number | null>(null);
+  const [showThresholds, setShowThresholds] = useState(false);
+
+  const sourceRef = useRef<SensorSource | null>(null);
+  const cameraRef = useRef<CameraController | null>(null);
+  const recorderRef = useRef<Recorder | null>(null);
+  const chartRef = useRef<LiveChartHandle | null>(null);
+  const teleRef = useRef<LiveTelemetry | null>(null);
+  const photosRef = useRef<PhotoCapture[]>([]);
+  const bumpsRef = useRef<BumpEvent[]>([]);
+  const lastWarnRef = useRef(0);
+
+  useEffect(() => {
+    if (vault) getProject(vault, projectId).then((p) => p && setProject(p));
+  }, [vault, projectId]);
+
+  useEffect(() => {
+    const nav2 = navigator as Navigator & { getBattery?: () => Promise<{ level: number; addEventListener: (e: string, cb: () => void) => void }> };
+    nav2.getBattery?.().then((b) => {
+      setBattery(b.level);
+      b.addEventListener("levelchange", () => setBattery(b.level));
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      recorderRef.current?.stop();
+      sourceRef.current?.stop();
+      cameraRef.current?.stop();
+    };
+  }, []);
+
+  const colorForEiri = useCallback(
+    (eiri: number): string => {
+      const th = project?.thresholds;
+      if (!th || eiri <= 0) return "#83959d";
+      return CONDITION_COLOR[classifyIri(eiri, th)];
+    },
+    [project],
+  );
+
+  const start = async () => {
+    if (!project || !calibration || !settings) return;
+    const real = hasRealMotionSensors();
+    if (real) await requestMotion();
+
+    const sampleHz = real ? 60 : 60;
+    const bufferSeconds = planShot(project.speedPolicy.targetKmh, DEFAULT_MOUNT).bufferLength;
+
+    const source: SensorSource = real
+      ? new DeviceSensorSource()
+      : new SimulatedSensorSource({
+          cruiseKmh: project.speedPolicy.targetKmh,
+          targetIri: (project.thresholds.baik + project.thresholds.sedang) / 2,
+          bumpsPerKm: 3,
+        });
+    sourceRef.current = source;
+
+    // Kamera: nyata bila ada; jika tidak, kamera simulasi berlabel.
+    let camera: CameraController | null = null;
+    try {
+      camera = real
+        ? await startCamera(bufferSeconds)
+        : startSimulatedCamera(bufferSeconds, () => ({
+            distanceM: teleRef.current?.distanceM ?? 0,
+            speedKmh: teleRef.current?.speedKmh ?? 0,
+          }));
+    } catch {
+      camera = null; // kamera ditolak — data tetap terekam tanpa foto
+    }
+    cameraRef.current = camera;
+
+    const recorder = new Recorder(
+      source,
+      {
+        calibration,
+        speedPolicy: project.speedPolicy,
+        bumpThresholds: project.bumpThresholds,
+        eiri: calibration.eiri,
+        mount: DEFAULT_MOUNT,
+        photoIntervalM: settings.photoIntervalM,
+        sampleHz,
+      },
+      {
+        onTelemetry: (t) => {
+          teleRef.current = t;
+          setTele(t);
+          chartRef.current?.push(t.az);
+          if (t.warn && settings.hapticWarnings) {
+            const now = performance.now();
+            if (now - lastWarnRef.current > 1500) {
+              lastWarnRef.current = now;
+              navigator.vibrate?.([120, 60, 120]);
+            }
+          }
+        },
+        onBump: (e) => {
+          bumpsRef.current.push(e);
+          setFlash(e);
+          navigator.vibrate?.(40);
+          setTimeout(() => setFlash((f) => (f === e ? null : f)), 900);
+        },
+        onPhoto: (p) => {
+          photosRef.current.push(p);
+        },
+        onTrackPoint: (pt) => {
+          const color = colorForEiri(teleRef.current?.eIri ?? 0);
+          setPoints((prev) => [...prev, { lat: pt.latitude, lon: pt.longitude, color }]);
+        },
+      },
+      camera?.buffer ?? null,
+    );
+    recorderRef.current = recorder;
+    await recorder.start();
+    setPhase("recording");
+  };
+
+  const stop = async () => {
+    if (!recorderRef.current || !vault || !identity || !project) return;
+    setPhase("saving");
+    const { samples, track } = recorderRef.current.stop();
+    sourceRef.current?.stop();
+    cameraRef.current?.stop();
+
+    const bumps = bumpsRef.current;
+    const analysis = analyzeSession(samples, project.thresholds, calibration?.eiri?.gain ? 1 : 1);
+    const sessionId = newId("ses");
+    const startedAt = samples[0]?.t ?? Date.now();
+    const endedAt = samples[samples.length - 1]?.t ?? Date.now();
+
+    const meta: SessionMeta = {
+      id: sessionId,
+      projectId,
+      operatorKey: identity.key,
+      arah,
+      lajur,
+      startedAt,
+      endedAt,
+      lengthM: analysis.lengthM,
+      iri: analysis.iri,
+      meanSpeedKmh: analysis.meanSpeedKmh,
+      bumpCount: bumps.length,
+      photoCount: photosRef.current.length,
+      invalidPercent: 100 - analysis.validPercent,
+      needsRepeat: analysis.validPercent < 80,
+      fixQuality: fixQuality(tele?.fix?.accuracy),
+      device: {
+        userAgent: navigator.userAgent,
+        platform: navigator.platform,
+        sampleHz: estimateSampleHz(samples),
+        screen: { w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio },
+      },
+      calibrationId: calibration?.id,
+    };
+
+    await saveSession(vault, meta, samples, bumps);
+
+    // Simpan foto (metadata + bingkai terenkripsi).
+    for (let i = 0; i < photosRef.current.length; i++) {
+      const p = photosRef.current[i];
+      const pm: PhotoMeta = {
+        id: newId("pho"),
+        sessionId,
+        kind: p.kind,
+        t: p.t,
+        distanceM: p.distanceM,
+        lat: p.lat,
+        lon: p.lon,
+        speedKmh: p.speedKmh,
+        bumpId: p.bump?.id,
+        severity: p.bump?.severity,
+        leadTime: p.leadTime,
+        width: p.frame.width,
+        height: p.frame.height,
+        mime: "image/jpeg",
+      };
+      await savePhoto(vault, pm, p.frame.jpeg);
+    }
+
+    nav.replace({ name: "summary", projectId, sessionId });
+  };
+
+  const t = tele;
+  const speedColor =
+    t?.tone === "baik"
+      ? "var(--baik)"
+      : t?.tone === "peringatan"
+        ? "var(--sedang)"
+        : t?.tone === "kritis"
+          ? "var(--berat)"
+          : "var(--ink)";
+
+  return (
+    <div className="screen" style={{ position: "relative", overflow: "hidden" }}>
+      {/* Peta latar */}
+      <div style={{ position: "absolute", inset: 0 }}>
+        <MapCanvas points={points} heading={t?.yaw ?? 0} live={phase === "recording"} />
+      </div>
+
+      {/* Kilatan guncangan */}
+      {flash && (
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            pointerEvents: "none",
+            boxShadow: `inset 0 0 0 4px ${CONDITION_COLOR[flash.severity === "berat" ? "rusak_berat" : flash.severity === "sedang" ? "rusak_ringan" : "sedang"]}`,
+            transition: "opacity 0.4s",
+          }}
+        />
+      )}
+
+      {/* Bilah atas status */}
+      <div
+        style={{
+          position: "relative",
+          display: "flex",
+          alignItems: "center",
+          gap: "0.5rem",
+          padding: "calc(0.7rem + var(--safe-t)) 0.9rem 0.7rem",
+          background: "linear-gradient(var(--ground), transparent)",
+        }}
+      >
+        {phase === "idle" ? (
+          <button className="btn btn-ghost" style={{ minHeight: 38, padding: "0.3rem 0.6rem" }} onClick={nav.pop}>
+            ‹
+          </button>
+        ) : (
+          <span className="chip berat" style={{ background: "var(--berat-bg)" }}>
+            <span className="rec-dot" style={{ width: 7, height: 7, borderRadius: "50%", background: "var(--berat)", display: "inline-block" }} />
+            REC
+          </span>
+        )}
+        <div className="mono" style={{ fontSize: "0.78rem", fontWeight: 600 }}>
+          Jalur {arah} · Lajur {lajur}
+        </div>
+        <div style={{ flex: 1 }} />
+        <SensorPill label="GPS" ok={t?.fix?.quality === "baik" || t?.fix?.quality === "cukup"} text={t?.fix?.quality ?? "…"} />
+        {t?.simulated && <span className="chip netral">SIM</span>}
+        {battery != null && (
+          <span className="chip netral" title="Baterai">{Math.round(battery * 100)}%</span>
+        )}
+      </div>
+
+      <div style={{ flex: 1 }} />
+
+      {/* HUD utama */}
+      <div style={{ position: "relative", padding: "0 0.9rem" }}>
+        {t?.warn && (
+          <div
+            className="card card-pad"
+            style={{
+              marginBottom: "0.7rem",
+              background: "var(--berat-bg)",
+              borderColor: "var(--berat)",
+              color: "var(--berat)",
+              textAlign: "center",
+              fontWeight: 600,
+            }}
+          >
+            ⚠ {t.reason ?? "Kecepatan menyimpang"}
+          </div>
+        )}
+
+        {t?.driftDeg != null && t.driftDeg > 8 && (
+          <div className="card card-pad" style={{ marginBottom: "0.7rem", background: "var(--sedang-bg)", borderColor: "var(--sedang)", color: "var(--sedang)", textAlign: "center", fontSize: "0.85rem" }}>
+            Ponsel bergeser {t.driftDeg.toFixed(0)}° dari kalibrasi — periksa dudukan.
+          </div>
+        )}
+
+        {/* Kecepatan + IRI besar */}
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.6rem", marginBottom: "0.6rem" }}>
+          <div className="card" style={{ padding: "0.7rem 0.9rem", background: "color-mix(in srgb, var(--panel) 80%, transparent)", backdropFilter: "blur(8px)" }}>
+            <div className="label">Kecepatan</div>
+            <div className="mono" style={{ display: "flex", alignItems: "baseline", gap: 4 }}>
+              <span style={{ fontSize: "2.4rem", fontWeight: 700, color: speedColor, lineHeight: 1 }}>
+                {(t?.speedKmh ?? 0).toFixed(0)}
+              </span>
+              <span className="muted" style={{ fontSize: "0.8rem" }}>km/j</span>
+            </div>
+            <div className="muted mono" style={{ fontSize: "0.72rem" }}>
+              target {project?.speedPolicy.targetKmh}±{project?.speedPolicy.toleranceKmh}
+            </div>
+          </div>
+          <div className="card" style={{ padding: "0.7rem 0.9rem", background: "color-mix(in srgb, var(--panel) 80%, transparent)", backdropFilter: "blur(8px)" }}>
+            <div className="label">IRI langsung</div>
+            <div className="mono" style={{ display: "flex", alignItems: "baseline", gap: 4 }}>
+              <span style={{ fontSize: "2.4rem", fontWeight: 700, lineHeight: 1, color: project && t ? colorForEiri(t.eIri) : "var(--ink)" }}>
+                {(t?.eIri ?? 0).toFixed(1)}
+              </span>
+              <span className="muted" style={{ fontSize: "0.8rem" }}>m/km</span>
+            </div>
+            <div className="muted mono" style={{ fontSize: "0.72rem" }}>
+              {t && project ? CONDITION_LABEL[classifyIri(t.eIri, project.thresholds)] : "eIRI (estimasi)"}
+            </div>
+          </div>
+        </div>
+
+        {/* Grafik gelombang */}
+        <div className="card" style={{ padding: "0.4rem 0.2rem 0.2rem", marginBottom: "0.6rem", background: "color-mix(in srgb, var(--panel) 80%, transparent)", backdropFilter: "blur(8px)" }}>
+          <LiveChart chartRef={chartRef} height={92} range={4} />
+        </div>
+
+        {/* Baris data */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "0.4rem", marginBottom: "0.6rem" }}>
+          <MiniStat label="Jarak" value={t ? formatStationing(t.distanceM) : "0+000"} />
+          <MiniStat label="Guncangan" value={String(t?.bumpCount ?? 0)} />
+          <MiniStat label="Foto" value={String(t?.photoCount ?? 0)} />
+          <MiniStat label="Sah" value={`${(t?.validPercent ?? 0).toFixed(0)}%`} />
+        </div>
+
+        {/* Orientasi */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "0.4rem", marginBottom: "0.7rem" }}>
+          <MiniStat label="Roll" value={`${(t?.roll ?? 0).toFixed(0)}°`} />
+          <MiniStat label="Pitch" value={`${(t?.pitch ?? 0).toFixed(0)}°`} />
+          <MiniStat label="Yaw" value={`${(t?.yaw ?? 0).toFixed(0)}°`} />
+        </div>
+      </div>
+
+      {/* Tombol aksi */}
+      <div style={{ position: "relative", padding: "0 0.9rem calc(0.9rem + var(--safe-b))" }}>
+        {phase === "idle" && (
+          <button className="btn btn-primary btn-block btn-lg" onClick={start}>
+            ● Mulai rekam
+          </button>
+        )}
+        {phase === "recording" && (
+          <button
+            className="btn btn-block btn-lg"
+            style={{ background: "var(--berat)", borderColor: "var(--berat)", color: "#fff" }}
+            onClick={stop}
+          >
+            ■ Selesai & simpan
+          </button>
+        )}
+        {phase === "saving" && (
+          <button className="btn btn-block btn-lg" disabled>
+            Memproses & menyimpan…
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function MiniStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div
+      className="card"
+      style={{ padding: "0.45rem 0.5rem", textAlign: "center", background: "color-mix(in srgb, var(--panel) 80%, transparent)", backdropFilter: "blur(8px)" }}
+    >
+      <div className="label" style={{ fontSize: "0.58rem" }}>{label}</div>
+      <div className="mono" style={{ fontSize: "0.95rem", fontWeight: 600, marginTop: 2 }}>{value}</div>
+    </div>
+  );
+}
+
+function SensorPill({ label, ok, text }: { label: string; ok: boolean; text: string }) {
+  return (
+    <span className={`chip ${ok ? "baik" : "netral"}`} title={label}>
+      {label} {text}
+    </span>
+  );
+}

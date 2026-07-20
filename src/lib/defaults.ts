@@ -1,0 +1,30 @@
+/**
+ * Nilai awal yang masuk akal untuk pengaturan baru dan proyek baru.
+ * Semua dapat disetel; ini hanya titik mula.
+ */
+
+import { DEFAULT_THRESHOLDS } from "@/lib/core/iri";
+import { DEFAULT_BUMP_THRESHOLDS } from "@/lib/core/bumps";
+import { DEFAULT_SPEED_POLICY } from "@/lib/core/speed";
+import type { AppSettings } from "@/lib/store/types";
+
+export function defaultSettings(operatorKey: string): AppSettings {
+  return {
+    operatorKey,
+    thresholds: { ...DEFAULT_THRESHOLDS },
+    bumpThresholds: { ...DEFAULT_BUMP_THRESHOLDS },
+    speedPolicy: { ...DEFAULT_SPEED_POLICY },
+    saveVideo: false,
+    photoIntervalM: 1000,
+    hapticWarnings: true,
+    theme: "auto",
+  };
+}
+
+export function newId(prefix: string): string {
+  const rnd =
+    typeof crypto !== "undefined" && crypto.randomUUID
+      ? crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 10);
+  return `${prefix}_${Date.now().toString(36)}_${rnd}`;
+}

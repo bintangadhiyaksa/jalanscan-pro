@@ -1,0 +1,16 @@
+{
+  "name": "JalanScan Pro",
+  "short_name": "JalanScan",
+  "description": "Profilometer jalan berbasis ponsel — ukur IRI dari kaca depan.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0c1114",
+  "theme_color": "#0c1114",
+  "categories": ["productivity", "utilities"],
+  "lang": "id",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icon-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

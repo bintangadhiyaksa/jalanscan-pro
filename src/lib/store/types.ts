@@ -1,0 +1,141 @@
+/**
+ * Model data yang bertahan di perangkat.
+ *
+ * Semuanya disimpan terenkripsi (lihat crypto.ts + db.ts). Bentuk data di sini
+ * adalah bentuk SETELAH didekripsi — lapisan penyimpanan tidak pernah menyentuh
+ * isinya, hanya menyandikan gumpalan tersandi.
+ */
+
+import type { IriThresholds } from "@/lib/core/iri";
+import type { BumpThresholds } from "@/lib/core/bumps";
+import type { SpeedPolicy } from "@/lib/core/speed";
+import type { MountCalibration } from "@/lib/core/orientation";
+import type { EIriCalibration } from "@/lib/core/iri";
+
+/** Identitas operator. Untuk sekarang lokal; kelak dapat ditautkan ke akun Google. */
+export interface Identity {
+  /** Kunci stabil per identitas; dari email bila ada, jika tidak dari nama. */
+  key: string;
+  name: string;
+  email?: string;
+  createdAt: number;
+  /** Sudah pernah menonton tutorial? Sekali per identitas. */
+  tutorialSeen: boolean;
+}
+
+export type Arah = "A" | "B";
+export type Lajur = string;
+
+/** Wadah satu ruas yang disurvei; menampung banyak sesi rekam per kombinasi jalur/lajur. */
+export interface Project {
+  id: string;
+  name: string;
+  /** Nama ruas atau jalan, mis. "Tol Semarang–Batang". */
+  roadName: string;
+  operatorKey: string;
+  createdAt: number;
+  updatedAt: number;
+  /** Ambang yang berlaku untuk proyek ini; ikut tersimpan agar dapat diaudit. */
+  thresholds: IriThresholds;
+  bumpThresholds: BumpThresholds;
+  speedPolicy: SpeedPolicy;
+  /** Titik awal stationing bila survei tidak dimulai dari KM 0. */
+  staOffsetM: number;
+  notes?: string;
+}
+
+/** Metadata satu pass rekam; sampel besar disimpan terpisah agar daftar tetap ringan. */
+export interface SessionMeta {
+  id: string;
+  projectId: string;
+  operatorKey: string;
+  arah: Arah;
+  lajur: Lajur;
+  startedAt: number;
+  endedAt?: number;
+  /** Panjang total yang direkam, meter. */
+  lengthM: number;
+  /** IRI ruas tertimbang panjang, m/km. */
+  iri: number;
+  meanSpeedKmh: number;
+  bumpCount: number;
+  photoCount: number;
+  /** Bagian sampel yang ditandai tidak sah (kecepatan di luar jendela). */
+  invalidPercent: number;
+  /** Ditandai perlu diulang bila mutu pass di bawah ambang. */
+  needsRepeat: boolean;
+  fixQuality: string;
+  device: DeviceInfo;
+  calibrationId?: string;
+  /** Sidik ringkas terverifikasi, dari manifest bertanda tangan. */
+  digest?: string;
+}
+
+export interface DeviceInfo {
+  userAgent: string;
+  platform: string;
+  /** Laju cuplik akselerometer efektif yang terukur, Hz. */
+  sampleHz: number;
+  screen: { w: number; h: number; dpr: number };
+}
+
+/** Satu titik sampel pada laju IMU penuh. Banyak; disimpan sebagai kolom terpaket. */
+export interface Sample {
+  t: number;
+  /** Percepatan vertikal kerangka kendaraan, m/s². */
+  az: number;
+  roll: number;
+  pitch: number;
+  yaw: number;
+  speedKmh: number;
+  distanceM: number;
+  lat?: number;
+  lon?: number;
+  /** Sah untuk perhitungan IRI (kecepatan di dalam jendela). */
+  valid: boolean;
+}
+
+export interface StoredCalibration extends MountCalibration {
+  id: string;
+  operatorKey: string;
+  /** Geometri kendaraan untuk perencanaan foto anomali. */
+  eiri: EIriCalibration;
+  vehicleLabel?: string;
+}
+
+/** Foto anomali atau tiang KM; gumpalan gambar disimpan terpisah dari metadata. */
+export interface PhotoMeta {
+  id: string;
+  sessionId: string;
+  kind: "anomali" | "kilometer";
+  t: number;
+  distanceM: number;
+  lat?: number;
+  lon?: number;
+  speedKmh: number;
+  /** Untuk anomali: id kejadian guncangan terkait. */
+  bumpId?: string;
+  severity?: string;
+  /** Waktu mundur yang dipakai memilih bingkai, detik. */
+  leadTime?: number;
+  width: number;
+  height: number;
+  mime: string;
+}
+
+/** Pengaturan global operator; sebagian menjadi nilai awal proyek baru. */
+export interface AppSettings {
+  operatorKey: string;
+  thresholds: IriThresholds;
+  bumpThresholds: BumpThresholds;
+  speedPolicy: SpeedPolicy;
+  /** Simpan berkas video mentah selain data terekap? */
+  saveVideo: boolean;
+  /** Ambil foto rutin tiap sekian meter. */
+  photoIntervalM: number;
+  /** Nyalakan peringatan getar/nada saat kecepatan menyimpang. */
+  hapticWarnings: boolean;
+  theme: "auto" | "dark" | "light";
+  /** Nama perusahaan untuk kop laporan. */
+  companyName?: string;
+}

@@ -1,0 +1,123 @@
+"use client";
+
+import { useApp } from "@/state/AppContext";
+import { Field, TopBar, Toggle, Segmented, Eyebrow } from "@/components/ui";
+import type { Nav } from "./nav";
+
+export function Settings({ nav }: { nav: Nav }) {
+  const { settings, updateSettings, identity, logout, replayTutorial } = useApp();
+  if (!settings) return null;
+
+  const th = settings.thresholds;
+  const sp = settings.speedPolicy;
+
+  return (
+    <div className="screen">
+      <TopBar title="Pengaturan" onBack={nav.pop} />
+      <div className="screen-scroll">
+        <div className="container stack" style={{ gap: "1.4rem" }}>
+          {/* Ambang IRI */}
+          <section className="stack" style={{ gap: "0.7rem" }}>
+            <Eyebrow>Ambang IRI (m/km)</Eyebrow>
+            <p className="muted" style={{ fontSize: "0.8rem", margin: 0 }}>
+              Batas kelas kondisi. Di bawah “Baik” = baik; di atas “Rusak ringan” = rusak berat.
+            </p>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0.5rem" }}>
+              <Field label="Baik <">
+                <input className="input mono" type="number" step="0.5" value={th.baik} onChange={(e) => updateSettings({ thresholds: { ...th, baik: Number(e.target.value) } })} />
+              </Field>
+              <Field label="Sedang <">
+                <input className="input mono" type="number" step="0.5" value={th.sedang} onChange={(e) => updateSettings({ thresholds: { ...th, sedang: Number(e.target.value) } })} />
+              </Field>
+              <Field label="R.ringan <">
+                <input className="input mono" type="number" step="0.5" value={th.rusakRingan} onChange={(e) => updateSettings({ thresholds: { ...th, rusakRingan: Number(e.target.value) } })} />
+              </Field>
+            </div>
+          </section>
+
+          {/* Kecepatan */}
+          <section className="stack" style={{ gap: "0.7rem" }}>
+            <Eyebrow>Kecepatan survei</Eyebrow>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem" }}>
+              <Field label="Target (km/j)">
+                <input className="input mono" type="number" value={sp.targetKmh} onChange={(e) => updateSettings({ speedPolicy: { ...sp, targetKmh: Number(e.target.value) } })} />
+              </Field>
+              <Field label="Toleransi ±">
+                <input className="input mono" type="number" value={sp.toleranceKmh} onChange={(e) => updateSettings({ speedPolicy: { ...sp, toleranceKmh: Number(e.target.value) } })} />
+              </Field>
+            </div>
+            <div className="field">
+              <span className="label">Mulai merekam</span>
+              <Segmented
+                value={sp.mode}
+                onChange={(m) => updateSettings({ speedPolicy: { ...sp, mode: m } })}
+                options={[
+                  { value: "saat_stabil", label: "Saat 60 stabil" },
+                  { value: "dari_nol", label: "Dari 0 (akselerasi)" },
+                ]}
+              />
+              <span className="muted" style={{ fontSize: "0.75rem" }}>
+                “Saat stabil” menunggu kecepatan mapan di jendela sebelum menghitung IRI. “Dari nol” merekam sejak tombol ditekan.
+              </span>
+            </div>
+            <Field label={`Peringatan setelah menyimpang ${(sp.warnAfterMs / 1000).toFixed(1)} dtk`}>
+              <input type="range" min={500} max={5000} step={250} value={sp.warnAfterMs} onChange={(e) => updateSettings({ speedPolicy: { ...sp, warnAfterMs: Number(e.target.value) } })} />
+            </Field>
+            <Toggle label="Getar & peringatan kecepatan" hint="Getarkan ponsel saat kecepatan keluar jendela." checked={settings.hapticWarnings} onChange={(v) => updateSettings({ hapticWarnings: v })} />
+          </section>
+
+          {/* Foto & video */}
+          <section className="stack" style={{ gap: "0.7rem" }}>
+            <Eyebrow>Foto & video</Eyebrow>
+            <Field label={`Foto rutin tiap ${settings.photoIntervalM} m`} hint="Selain foto anomali otomatis.">
+              <input type="range" min={200} max={2000} step={100} value={settings.photoIntervalM} onChange={(e) => updateSettings({ photoIntervalM: Number(e.target.value) })} />
+            </Field>
+            <Toggle label="Simpan video mentah" hint="Selain data terekap. Menambah ukuran ekspor secara signifikan." checked={settings.saveVideo} onChange={(v) => updateSettings({ saveVideo: v })} />
+          </section>
+
+          {/* Tampilan & akun */}
+          <section className="stack" style={{ gap: "0.7rem" }}>
+            <Eyebrow>Tampilan & akun</Eyebrow>
+            <div className="field">
+              <span className="label">Tema</span>
+              <Segmented
+                value={settings.theme}
+                onChange={(t) => updateSettings({ theme: t })}
+                options={[
+                  { value: "auto", label: "Ikuti sistem" },
+                  { value: "dark", label: "Gelap" },
+                  { value: "light", label: "Terang" },
+                ]}
+              />
+            </div>
+            <Field label="Nama perusahaan (kop laporan)">
+              <input className="input" value={settings.companyName ?? ""} onChange={(e) => updateSettings({ companyName: e.target.value })} placeholder="mis. PT Jalan Sejahtera" />
+            </Field>
+            <button
+              className="btn btn-block"
+              onClick={() => {
+                replayTutorial();
+                nav.reset({ name: "home" });
+              }}
+            >
+              Tonton ulang tutorial
+            </button>
+          </section>
+
+          <div className="card card-pad" style={{ display: "flex", alignItems: "center", gap: "0.7rem" }}>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontWeight: 600 }}>{identity?.name}</div>
+              {identity?.email && <div className="muted" style={{ fontSize: "0.8rem" }}>{identity.email}</div>}
+            </div>
+            <button className="btn btn-danger" onClick={logout}>Keluar</button>
+          </div>
+
+          <p className="muted" style={{ fontSize: "0.72rem", textAlign: "center" }}>
+            JalanScan Pro · data terenkripsi AES-256 di perangkat · ekspor bertanda tangan Ed25519
+          </p>
+          <div style={{ height: "1.5rem" }} />
+        </div>
+      </div>
+    </div>
+  );
+}
