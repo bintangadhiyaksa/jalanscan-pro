@@ -15,7 +15,7 @@ import { ZipWriter } from "./zip";
 import { buildXlsx, type Cell, type CellStyle, type Sheet } from "./xlsx";
 import { sha256Hex, generateSigningKeys, signBytes } from "@/lib/store/crypto";
 import { formatStationing, toGeoJsonRoute, type TrackPoint } from "@/lib/core/geo";
-import { CONDITION_LABEL, type ConditionClass } from "@/lib/core/iri";
+import { CONDITION_LABEL, iriGrade5, type ConditionClass } from "@/lib/core/iri";
 import { BUMP_LABEL, type BumpEvent } from "@/lib/core/bumps";
 import {
   deviationGraphSvg,
@@ -419,7 +419,7 @@ table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{border:1px soli
 
 <h2>Ringkasan</h2>
 <div class="kpi">
-  <div><span class="u">IRI ruas</span><b style="color:${CONDITION_HEX[a.condition]}">${a.iri.toFixed(2)}</b>m/km · ${CONDITION_LABEL[a.condition]}</div>
+  <div><span class="u">IRI ruas</span><b style="color:${iriGrade5(a.iri).color}">${a.iri.toFixed(2)}</b>m/km · ${iriGrade5(a.iri).label} (${iriGrade5(a.iri).en})</div>
   <div><span class="u">Panjang</span><b>${(a.lengthM / 1000).toFixed(2)}</b>km</div>
   <div><span class="u">Kecepatan rata</span><b>${a.meanSpeedKmh.toFixed(0)}</b>km/j</div>
   <div><span class="u">Data sah</span><b>${a.validPercent.toFixed(0)}</b>%</div>

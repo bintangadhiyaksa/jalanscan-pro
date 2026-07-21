@@ -14,7 +14,7 @@ import { analyzeSession, bumpSignatureSeries, type SessionAnalysis } from "@/lib
 import { buildSessionZip, downloadBlob, sessionFolderName } from "@/lib/export/session";
 import type { TrackPoint } from "@/lib/core/geo";
 import { formatStationing } from "@/lib/core/geo";
-import { CONDITION_LABEL, type ConditionClass } from "@/lib/core/iri";
+import { CONDITION_LABEL, iriGrade5, type ConditionClass } from "@/lib/core/iri";
 import {
   deviationGraphSvg,
   iriBarsSvg,
@@ -237,6 +237,16 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
                   IRI mentah {a.iriRaw.toFixed(2)} × K {a.coefficient} = {a.iri.toFixed(2)} m/km
                 </div>
               )}
+
+              {/* Grade menurut skala IRI internasional (5 tingkat) */}
+              <div className="card card-pad" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <span style={{ width: 12, height: 12, borderRadius: 3, background: iriGrade5(a.iri).color, flexShrink: 0 }} />
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontWeight: 600 }}>{iriGrade5(a.iri).label} <span className="muted" style={{ fontWeight: 400 }}>· {iriGrade5(a.iri).en}</span></div>
+                  <div className="muted" style={{ fontSize: "0.72rem" }}>Skala IRI internasional (&lt;2 Sangat Baik · &lt;3,5 Baik · &lt;5 Sedang · &lt;7,5 Buruk · ≥7,5 Sangat Buruk)</div>
+                </div>
+                <b className="mono" style={{ color: iriGrade5(a.iri).color }}>{a.iri.toFixed(2)}</b>
+              </div>
 
               {/* Metrik kekasaran multi-satuan */}
               <div className="card card-pad">

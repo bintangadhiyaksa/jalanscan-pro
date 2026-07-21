@@ -5,7 +5,7 @@ import { useApp } from "@/state/AppContext";
 import { saveProject } from "@/lib/store/db";
 import { newId } from "@/lib/defaults";
 import { parseStationing } from "@/lib/core/geo";
-import { TOLL_THRESHOLDS, DEFAULT_THRESHOLDS } from "@/lib/core/iri";
+import { TOLL_THRESHOLDS, DEFAULT_THRESHOLDS, INTERNATIONAL_THRESHOLDS } from "@/lib/core/iri";
 import type { Project } from "@/lib/store/types";
 import { Field, TopBar, Segmented } from "@/components/ui";
 import type { Nav } from "./nav";
@@ -16,7 +16,7 @@ export function NewProject({ nav }: { nav: Nav }) {
   const [origin, setOrigin] = useState("");
   const [destination, setDestination] = useState("");
   const [sta, setSta] = useState("0+000");
-  const [preset, setPreset] = useState<"jalan" | "tol">("jalan");
+  const [preset, setPreset] = useState<"jalan" | "tol" | "internasional">("internasional");
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -39,7 +39,12 @@ export function NewProject({ nav }: { nav: Nav }) {
       operatorKey: identity.key,
       createdAt: now,
       updatedAt: now,
-      thresholds: preset === "tol" ? { ...TOLL_THRESHOLDS } : { ...DEFAULT_THRESHOLDS },
+      thresholds:
+        preset === "tol"
+          ? { ...TOLL_THRESHOLDS }
+          : preset === "internasional"
+            ? { ...INTERNATIONAL_THRESHOLDS }
+            : { ...DEFAULT_THRESHOLDS },
       bumpThresholds: { ...settings.bumpThresholds },
       speedPolicy: { ...settings.speedPolicy },
       staOffsetM: parseStationing(sta) ?? 0,
@@ -81,14 +86,17 @@ export function NewProject({ nav }: { nav: Nav }) {
               value={preset}
               onChange={setPreset}
               options={[
-                { value: "jalan", label: "Jalan umum" },
+                { value: "internasional", label: "Internasional" },
                 { value: "tol", label: "Jalan tol" },
+                { value: "jalan", label: "Bina Marga" },
               ]}
             />
             <span className="muted" style={{ fontSize: "0.75rem" }}>
               {preset === "tol"
                 ? "Baik <3, Sedang <4, Rusak ringan <6 m/km."
-                : "Baik <4, Sedang <8, Rusak ringan <12 m/km (Bina Marga)."}
+                : preset === "internasional"
+                  ? "Standar internasional: Sangat Baik <2, Baik <3,5, Sedang <5, Buruk <7,5, Sangat Buruk ≥7,5 m/km."
+                  : "Baik <4, Sedang <8, Rusak ringan <12 m/km (Bina Marga)."}
             </span>
           </div>
 

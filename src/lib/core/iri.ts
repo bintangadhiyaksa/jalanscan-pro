@@ -70,6 +70,39 @@ export const TOLL_THRESHOLDS: IriThresholds = {
   rusakRingan: 6,
 };
 
+/**
+ * Preset standar IRI internasional (World Bank / ASTM), memetakan skala 5-tingkat
+ * ke 4 kelas aplikasi: Baik = Sangat Baik+Baik (<3,5), Sedang = Fair (<5),
+ * Rusak ringan = Poor (<7,5), Rusak berat = Very Poor (≥7,5).
+ */
+export const INTERNATIONAL_THRESHOLDS: IriThresholds = {
+  baik: 3.5,
+  sedang: 5.0,
+  rusakRingan: 7.5,
+};
+
+export interface IriGrade {
+  /** Label Indonesia. */
+  label: string;
+  /** Label Inggris (istilah standar internasional). */
+  en: string;
+  color: string;
+}
+
+/**
+ * Tingkat kondisi 5-band menurut panduan IRI internasional, apa adanya:
+ *   <2,0 Sangat Baik · 2,0–3,5 Baik · 3,5–5,0 Sedang · 5,0–7,5 Buruk · >7,5 Sangat Buruk.
+ * Terpisah dari `classifyIri` (yang memakai ambang proyek yang dapat disetel);
+ * fungsi ini selalu memakai ambang standar untuk pelabelan headline laporan.
+ */
+export function iriGrade5(iri: number): IriGrade {
+  if (iri < 2.0) return { label: "Sangat Baik", en: "Very Good", color: "#159a6b" };
+  if (iri < 3.5) return { label: "Baik", en: "Good", color: "#35c08c" };
+  if (iri < 5.0) return { label: "Sedang", en: "Fair", color: "#e7ae43" };
+  if (iri < 7.5) return { label: "Buruk", en: "Poor", color: "#e97f3f" };
+  return { label: "Sangat Buruk", en: "Very Poor", color: "#eb5b4c" };
+}
+
 export function classifyIri(iri: number, t: IriThresholds = DEFAULT_THRESHOLDS): ConditionClass {
   if (iri < t.baik) return "baik";
   if (iri < t.sedang) return "sedang";
