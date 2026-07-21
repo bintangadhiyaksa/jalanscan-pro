@@ -23,12 +23,14 @@ import {
   miniProfileSvg,
   routeSchematicSvg,
   locationThumbSvg,
+  bumpSignatureSvg,
   CONDITION_HEX,
   LIGHT_THEME,
 } from "@/lib/report/charts";
+import { staticMapUrl, osmLink } from "@/lib/maps/staticmap";
 import type { Vault } from "@/lib/store/crypto";
 import type { Project, SessionMeta, Sample, PhotoMeta } from "@/lib/store/types";
-import type { SessionAnalysis } from "@/lib/recording/analysis";
+import { bumpSignatureSeries, type SessionAnalysis } from "@/lib/recording/analysis";
 import { getPhotoBytes, getSessionVideo } from "@/lib/store/db";
 
 export interface SessionBundle {
@@ -276,10 +278,61 @@ function reportHtml(
   b: SessionBundle,
   concernPhotos: Record<string, string>,
   kmPhotos: { sta: string; uri: string }[],
+  anomaliPhotos: { distanceM: number; bumpId?: string; uri: string }[],
 ): string {
   const a = b.analysis;
   const off = project.staOffsetM;
   const th = LIGHT_THEME;
+
+  // Cocokkan foto ke bump (via bumpId, jika tidak via jarak terdekat).
+  const photoForBump = (bumpId: string, distanceM: number): string | undefined => {
+    const byId = anomaliPhotos.find((p) => p.bumpId === bumpId);
+    if (byId) return byId.uri;
+    let best: string | undefined;
+    let gap = Infinity;
+    for (const p of anomaliPhotos) {
+      const g = Math.abs(p.distanceM - distanceM);
+      if (g < gap) { gap = g; best = p.uri; }
+    }
+    return gap < 40 ? best : undefined;
+  };
+
+  const topBumps = [...b.bumps].sort((x, y) => y.normalizedG - x.normalizedG);
+  const bumpTable = topBumps
+    .map((bp, i) => {
+      const coord = bp.latitude != null && bp.longitude != null
+        ? `<a href="${osmLink(bp.latitude, bp.longitude)}">${bp.latitude.toFixed(5)}, ${bp.longitude.toFixed(5)}</a>`
+        : "-";
+      return `<tr><td class="n">${i + 1}</td><td class="n">${(bp.distanceM / 1000).toFixed(2)}</td><td>${formatStationing(bp.distanceM + off)}</td><td style="color:${bp.severity === "berat" ? "#d23b2e" : bp.severity === "sedang" ? "#e0641f" : "#d99000"};font-weight:600">${BUMP_LABEL[bp.severity]}</td><td class="n">${bp.normalizedG.toFixed(2)}</td><td class="n">${bp.speedKmh.toFixed(0)}</td><td>${coord}</td></tr>`;
+    })
+    .join("");
+
+  const bumpCards = topBumps
+    .slice(0, 8)
+    .map((bp) => {
+      const photo = photoForBump(bp.id, bp.distanceM);
+      const sig = bumpSignatureSvg(bumpSignatureSeries(b.samples, bp.timestamp, 2), { theme: th, height: 150 });
+      const mapImg = bp.latitude != null && bp.longitude != null
+        ? `<a href="${osmLink(bp.latitude, bp.longitude)}"><img class="cphoto" src="${staticMapUrl(bp.latitude, bp.longitude, { w: 360, h: 220 })}" alt="lokasi" onerror="this.style.display='none'"/></a>`
+        : "";
+      const coord = bp.latitude != null && bp.longitude != null ? `${bp.latitude.toFixed(5)}, ${bp.longitude.toFixed(5)}` : "-";
+      return `<div class="concern">
+        <div class="chead"><b style="color:${bp.severity === "berat" ? "#d23b2e" : "#e0641f"}">${BUMP_LABEL[bp.severity]}</b> · KM ${(bp.distanceM / 1000).toFixed(2)} dari start
+          <span class="muted">STA ${formatStationing(bp.distanceM + off)} · ${bp.normalizedG.toFixed(2)} g · ${bp.speedKmh.toFixed(0)} km/j · ${coord}</span></div>
+        <div class="cbody">
+          ${photo ? `<img class="cphoto" src="${photo}" alt="foto lubang"/>` : mapImg || `<div class="cphoto noimg">tanpa foto</div>`}
+          <div class="cprofile">${sig}</div>
+        </div>
+      </div>`;
+    })
+    .join("");
+
+  const bumpSection = b.bumps.length
+    ? `<h2>Anomali / lubang (${b.bumps.length})</h2>
+      <table><thead><tr><th class="n">#</th><th class="n">KM</th><th>STA</th><th>Keparahan</th><th class="n">g</th><th class="n">km/j</th><th>Koordinat</th></tr></thead><tbody>${bumpTable}</tbody></table>
+      <p class="muted" style="margin:.6rem 0 0">Detail lubang terberat (foto rewind + tanda-tangan guncangan ±2 dtk):</p>
+      ${bumpCards}`
+    : "";
 
   const routePts = b.track.map((p) => ({ lat: p.latitude, lon: p.longitude, distanceM: p.distanceM }));
   const route = routeSchematicSvg(routePts, a.sections, { theme: th, height: 280 });
@@ -405,6 +458,8 @@ table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{border:1px soli
 <h2>Segmen perlu perhatian (top ${a.concerns.length})</h2>
 ${concerns}
 
+${bumpSection}
+
 <h2>Tabel seksi 100 m</h2>
 <table><thead><tr><th>STA awal</th><th>STA akhir</th><th class="n">IRI</th><th>Kondisi</th><th class="n">Ʃ|Δ| mm</th><th class="n">Peak mm</th><th class="n">km/j</th></tr></thead><tbody>${sectionTable}</tbody></table>
 
@@ -432,7 +487,7 @@ export async function buildSessionZip(
 
   // Foto: dekripsi, tulis ke sub-folder terpisah lubang/kilometer, dan siapkan
   // data-URI untuk disematkan di laporan HTML.
-  const anomaliByDist: { distanceM: number; uri: string }[] = [];
+  const anomaliByDist: { distanceM: number; bumpId?: string; uri: string }[] = [];
   const kmPhotos: { sta: string; uri: string }[] = [];
   const files: Array<{ path: string; data: Uint8Array | string }> = [];
 
@@ -446,7 +501,7 @@ export async function buildSessionZip(
       kmPhotos.push({ sta, uri });
     } else {
       files.push({ path: `${folder}/foto/lubang/lubang_${p.bumpId ?? p.id}.jpg`, data: bytes });
-      anomaliByDist.push({ distanceM: p.distanceM, uri });
+      anomaliByDist.push({ distanceM: p.distanceM, bumpId: p.bumpId, uri });
     }
   }
 
@@ -467,7 +522,7 @@ export async function buildSessionZip(
   }
 
   files.push(
-    { path: `${folder}/laporan.html`, data: reportHtml(project, bundle, concernPhotos, kmPhotos) },
+    { path: `${folder}/laporan.html`, data: reportHtml(project, bundle, concernPhotos, kmPhotos, anomaliByDist) },
     { path: `${folder}/ringkasan.json`, data: summaryJson(project, bundle) },
     { path: `${folder}/sampel_mentah.csv`, data: samplesCsv(bundle.samples, staOffset) },
     { path: `${folder}/seksi_iri.csv`, data: sectionsCsv(bundle.analysis, staOffset) },

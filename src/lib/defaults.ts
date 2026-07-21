@@ -18,6 +18,7 @@ export function defaultSettings(operatorKey: string): AppSettings {
     saveVideo: false,
     photoIntervalM: 1000,
     photoOnAnomaly: true,
+    photoMinSeverity: "sedang",
     segmentLengthM: 25,
     sectionLengthM: 100,
     concernCount: 10,

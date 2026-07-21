@@ -7,7 +7,7 @@
  */
 
 import type { IriThresholds } from "@/lib/core/iri";
-import type { BumpThresholds } from "@/lib/core/bumps";
+import type { BumpThresholds, BumpSeverity } from "@/lib/core/bumps";
 import type { SpeedPolicy } from "@/lib/core/speed";
 import type { MountCalibration } from "@/lib/core/orientation";
 import type { MountGeometry } from "@/lib/core/geometry";
@@ -148,6 +148,8 @@ export interface AppSettings {
   photoIntervalM: number;
   /** Ambil foto otomatis saat anomali (lubang) terdeteksi. */
   photoOnAnomaly: boolean;
+  /** Keparahan minimum agar sebuah bump difoto: hanya foto bump yang cukup parah. */
+  photoMinSeverity: BumpSeverity;
   /** Panjang segmen halus untuk grafik & tabel rinci, meter. */
   segmentLengthM: number;
   /** Panjang seksi pelaporan (baku 100 m). */

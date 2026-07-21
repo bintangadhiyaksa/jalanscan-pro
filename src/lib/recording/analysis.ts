@@ -87,6 +87,24 @@ export interface SessionAnalysis {
   gpsEnd?: { lat: number; lon: number };
 }
 
+/**
+ * Deret percepatan vertikal di sekitar satu waktu (mis. puncak guncangan),
+ * dari −windowS sampai +windowS detik. Dipakai membuat grafik tanda-tangan bump.
+ */
+export function bumpSignatureSeries(
+  samples: readonly Sample[],
+  centerT: number,
+  windowS = 2,
+): { tRel: number; az: number }[] {
+  const lo = centerT - windowS * 1000;
+  const hi = centerT + windowS * 1000;
+  const out: { tRel: number; az: number }[] = [];
+  for (const s of samples) {
+    if (s.t >= lo && s.t <= hi) out.push({ tRel: (s.t - centerT) / 1000, az: s.az });
+  }
+  return out;
+}
+
 /** Menaksir laju cuplik dari selang antar-sampel median. */
 export function estimateSampleHz(samples: readonly Sample[]): number {
   if (samples.length < 4) return 60;

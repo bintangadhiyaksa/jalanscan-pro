@@ -207,6 +207,44 @@ export function routeSchematicSvg(
 }
 
 /**
+ * Grafik "tanda tangan" satu guncangan: percepatan vertikal 2 detik sebelum
+ * hingga 2 detik sesudah puncak. Garis vertikal menandai saat puncak. Dipakai di
+ * laporan agar tiap lubang punya bukti bentuk gelombangnya, bukan sekadar angka.
+ */
+export function bumpSignatureSvg(
+  series: readonly { tRel: number; az: number }[],
+  opt: { width?: number; height?: number; theme?: SvgTheme; windowS?: number } = {},
+): string {
+  const W = opt.width ?? 320;
+  const H = opt.height ?? 120;
+  const th = opt.theme ?? DARK_THEME;
+  const win = opt.windowS ?? 2;
+  if (series.length < 3) return emptySvg(W, H, th, "data guncangan kurang");
+
+  let peak = 0.5;
+  for (const p of series) peak = Math.max(peak, Math.abs(p.az));
+  const range = niceCeil(peak);
+  const mid = H / 2;
+  const scale = (mid - 8) / range;
+  const x = (tRel: number) => ((tRel + win) / (2 * win)) * W;
+  const y = (v: number) => mid - Math.max(-range, Math.min(range, v)) * scale;
+
+  let d = `M ${f(x(series[0].tRel))} ${f(y(series[0].az))}`;
+  for (let i = 1; i < series.length; i++) d += ` L ${f(x(series[i].tRel))} ${f(y(series[i].az))}`;
+
+  const zx = f(x(0));
+  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;display:block">
+    <line x1="0" y1="${mid}" x2="${W}" y2="${mid}" stroke="${th.zero}" stroke-width="0.8"/>
+    <line x1="${zx}" y1="0" x2="${zx}" y2="${H}" stroke="${CONDITION_HEX.rusak_berat}" stroke-width="1" stroke-dasharray="3 3"/>
+    <path d="${d}" fill="none" stroke="${CONDITION_HEX.rusak_berat}" stroke-width="1.5" stroke-linejoin="round"/>
+    <text x="4" y="12" font-family="monospace" font-size="10" fill="${th.text}">±${f(range)} m/s²</text>
+    <text x="${zx + 3}" y="${H - 4}" font-family="monospace" font-size="10" fill="${th.text}">puncak</text>
+    <text x="4" y="${H - 4}" font-family="monospace" font-size="10" fill="${th.text}">−${win}s</text>
+    <text x="${W - 4}" y="${H - 4}" text-anchor="end" font-family="monospace" font-size="10" fill="${th.text}">+${win}s</text>
+  </svg>`;
+}
+
+/**
  * Peta lokasi mini: seluruh rute digambar samar, satu titik ditandai — dipakai
  * sebagai "screenshot lokasi di peta" tiap bump/anomali, on-device tanpa kunci.
  */

@@ -119,7 +119,24 @@ export function Settings({ nav }: { nav: Nav }) {
           {/* Foto & video */}
           <section className="stack" style={{ gap: "0.7rem" }}>
             <Eyebrow>Foto & video</Eyebrow>
-            <Toggle label="Foto otomatis saat ada lubang" hint="Ambil foto (mundur ~0,6 dtk) tiap anomali terdeteksi." checked={settings.photoOnAnomaly} onChange={(v) => updateSettings({ photoOnAnomaly: v })} />
+            <Toggle label="Foto otomatis saat ada lubang" hint="Ambil foto (mundur sesuai kecepatan) hanya untuk bump yang cukup parah." checked={settings.photoOnAnomaly} onChange={(v) => updateSettings({ photoOnAnomaly: v })} />
+            {settings.photoOnAnomaly && (
+              <div className="field">
+                <span className="label">Foto hanya bila keparahan minimal</span>
+                <Segmented
+                  value={settings.photoMinSeverity}
+                  onChange={(v) => updateSettings({ photoMinSeverity: v })}
+                  options={[
+                    { value: "ringan" as const, label: "Ringan (semua)" },
+                    { value: "sedang" as const, label: "Sedang" },
+                    { value: "berat" as const, label: "Berat" },
+                  ]}
+                />
+                <span className="muted" style={{ fontSize: "0.75rem" }}>
+                  Bump kecil di bawah ambang ini tidak difoto — foto hanya untuk lubang yang berarti.
+                </span>
+              </div>
+            )}
             <Field label={`Foto rutin tiap ${settings.photoIntervalM} m`} hint="Foto berkala per jarak, terpisah dari foto lubang. 0 = mati.">
               <input type="range" min={0} max={2000} step={100} value={settings.photoIntervalM} onChange={(e) => updateSettings({ photoIntervalM: Number(e.target.value) })} />
             </Field>

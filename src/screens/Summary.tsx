@@ -10,7 +10,7 @@ import {
   listPhotos,
   getPhotoBytes,
 } from "@/lib/store/db";
-import { analyzeSession, type SessionAnalysis } from "@/lib/recording/analysis";
+import { analyzeSession, bumpSignatureSeries, type SessionAnalysis } from "@/lib/recording/analysis";
 import { buildSessionZip, downloadBlob, sessionFolderName } from "@/lib/export/session";
 import type { TrackPoint } from "@/lib/core/geo";
 import { formatStationing } from "@/lib/core/geo";
@@ -20,8 +20,10 @@ import {
   iriBarsSvg,
   miniProfileSvg,
   locationThumbSvg,
+  bumpSignatureSvg,
   DARK_THEME,
 } from "@/lib/report/charts";
+import { staticMapUrl, osmLink } from "@/lib/maps/staticmap";
 import type { Project, SessionMeta, Sample, PhotoMeta } from "@/lib/store/types";
 import type { BumpEvent } from "@/lib/core/bumps";
 import { ConditionChip, ConditionBar, StatTile, TopBar, Eyebrow, BumpChip } from "@/components/ui";
@@ -118,6 +120,19 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
     [samples],
   );
   const kmFromStart = (m: number) => (m / 1000).toFixed(2);
+  const topBumps = useMemo(() => [...bumps].sort((x, y) => y.normalizedG - x.normalizedG), [bumps]);
+  const photoForBump = (distanceM: number): PhotoMeta | undefined => {
+    let best: PhotoMeta | undefined;
+    let gap = Infinity;
+    for (const p of anomaliPhotos) {
+      const g = Math.abs(p.distanceM - distanceM);
+      if (g < gap) {
+        gap = g;
+        best = p;
+      }
+    }
+    return best && gap < 40 ? best : undefined;
+  };
 
   const concernPhotoFor = (midM: number): PhotoMeta | undefined => {
     let best: PhotoMeta | undefined;
@@ -367,23 +382,41 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
             </>
           )}
 
-          {bumps.length > 0 && tab === "ringkasan" && (
-            <div className="card" style={{ overflow: "hidden" }}>
-              <div className="label" style={{ padding: "0.8rem 0.9rem 0.4rem" }}>Guncangan terberat</div>
-              {[...bumps].sort((x, y) => y.normalizedG - x.normalizedG).slice(0, 6).map((b) => (
-                <div key={b.id} style={{ display: "flex", alignItems: "center", gap: "0.6rem", padding: "0.5rem 0.9rem", borderTop: "1px solid var(--line-soft)" }}>
-                  <BumpChip severity={b.severity} />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div className="mono" style={{ fontSize: "0.76rem" }}>KM {kmFromStart(b.distanceM)} <span className="muted">dari start</span></div>
-                    <div className="mono muted" style={{ fontSize: "0.66rem" }}>
+          {bumps.length > 0 && tab === "seksi" && (
+            <>
+              <div className="label">Lubang / anomali terberat ({Math.min(topBumps.length, 8)})</div>
+              {topBumps.slice(0, 8).map((b) => {
+                const photo = photoForBump(b.distanceM);
+                const url = photo ? photoUrls[photo.id] : undefined;
+                const sig = bumpSignatureSeries(samples, b.timestamp, 2);
+                return (
+                  <div key={b.id} className="card card-pad">
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <BumpChip severity={b.severity} />
+                      <b className="mono">KM {kmFromStart(b.distanceM)}</b>
+                      <span className="mono muted" style={{ fontSize: "0.72rem" }}>dari start · {b.normalizedG.toFixed(2)} g · {b.speedKmh.toFixed(0)} km/j</span>
+                    </div>
+                    <div className="mono muted" style={{ fontSize: "0.68rem", margin: "3px 0 8px" }}>
                       STA {formatStationing(b.distanceM + off)}
-                      {b.latitude != null && b.longitude != null && <> · {b.latitude.toFixed(5)}, {b.longitude.toFixed(5)}</>}
+                      {b.latitude != null && b.longitude != null && <> · <a href={osmLink(b.latitude, b.longitude)} target="_blank" rel="noreferrer" style={{ color: "var(--marka)" }}>{b.latitude.toFixed(5)}, {b.longitude.toFixed(5)}</a></>}
+                    </div>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, alignItems: "start" }}>
+                      {/* Kolom kiri: foto lubang, atau peta lokasi */}
+                      {url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={url} alt={`lubang KM ${kmFromStart(b.distanceM)}`} style={{ width: "100%", borderRadius: 6, maxHeight: 150, objectFit: "cover" }} />
+                      ) : b.latitude != null && b.longitude != null ? (
+                        <MapThumb lat={b.latitude} lon={b.longitude} route={routeLL} />
+                      ) : (
+                        <div className="muted" style={{ fontSize: "0.72rem" }}>tanpa foto/GPS</div>
+                      )}
+                      {/* Kolom kanan: grafik tanda-tangan ±2 dtk */}
+                      <Svg html={bumpSignatureSvg(sig, { theme: DARK_THEME, height: 110 })} />
                     </div>
                   </div>
-                  <span className="mono" style={{ fontSize: "0.8rem" }}>{b.normalizedG.toFixed(2)} g</span>
-                </div>
-              ))}
-            </div>
+                );
+              })}
+            </>
           )}
 
           <button className="btn btn-primary btn-block btn-lg" onClick={doExport} disabled={exporting}>
@@ -412,6 +445,24 @@ function PhotoCell({ url, badge, badgeClass, sub, sub2 }: { url?: string; badge:
       {sub2 && <span className="mono" style={{ position: "absolute", right: 4, top: 4, fontSize: "0.54rem", background: "rgba(0,0,0,0.5)", color: "#fff", padding: "1px 4px", borderRadius: 3 }}>{sub2}</span>}
       <span className="mono" style={{ position: "absolute", left: 4, bottom: 4, fontSize: "0.6rem", background: "rgba(0,0,0,0.5)", color: "#fff", padding: "1px 4px", borderRadius: 3 }}>{sub}</span>
     </div>
+  );
+}
+
+function MapThumb({ lat, lon, route }: { lat: number; lon: number; route: { lat: number; lon: number }[] }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return <Svg html={locationThumbSvg(route, { lat, lon }, { theme: DARK_THEME, height: 110 })} />;
+  }
+  return (
+    <a href={osmLink(lat, lon)} target="_blank" rel="noreferrer" style={{ display: "block" }}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={staticMapUrl(lat, lon, { w: 320, h: 150 })}
+        alt="lokasi di peta"
+        onError={() => setFailed(true)}
+        style={{ width: "100%", borderRadius: 6, maxHeight: 150, objectFit: "cover", display: "block" }}
+      />
+    </a>
   );
 }
 

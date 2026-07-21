@@ -188,6 +188,7 @@ export function Recording({
         mount,
         photoIntervalM: settings.photoIntervalM,
         photoOnAnomaly: settings.photoOnAnomaly,
+        photoMinSeverity: settings.photoMinSeverity,
         sampleHz,
       },
       {

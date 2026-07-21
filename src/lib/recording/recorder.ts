@@ -22,7 +22,7 @@ import {
 } from "@/lib/core/orientation";
 import { StreamingFilter, designBandpass } from "@/lib/core/filters";
 import { StreamingElevation, RollingAmplitude } from "@/lib/core/elevation";
-import { BumpDetector, type BumpEvent, type BumpThresholds } from "@/lib/core/bumps";
+import { BumpDetector, type BumpEvent, type BumpThresholds, type BumpSeverity } from "@/lib/core/bumps";
 import {
   estimateIri,
   type EIriCalibration,
@@ -116,8 +116,12 @@ export interface RecorderConfig {
   photoIntervalM: number;
   /** Ambil foto otomatis saat anomali terdeteksi. Baku true. */
   photoOnAnomaly?: boolean;
+  /** Keparahan minimum agar bump difoto. Baku "ringan" (semua). */
+  photoMinSeverity?: BumpSeverity;
   sampleHz: number;
 }
+
+const SEVERITY_RANK: Record<BumpSeverity, number> = { ringan: 1, sedang: 2, berat: 3 };
 
 const TELEMETRY_INTERVAL_MS = 66; // ~15 Hz
 const RMS_WINDOW_S = 1.5;
@@ -356,6 +360,9 @@ export class Recorder {
     this.cb.onBump?.(bump);
 
     if (this.cfg.photoOnAnomaly === false || !this.grabber?.available) return;
+    // Hanya foto bump yang cukup parah (hindari foto tiap guncangan kecil).
+    const minRank = SEVERITY_RANK[this.cfg.photoMinSeverity ?? "ringan"];
+    if (SEVERITY_RANK[bump.severity] < minRank) return;
     const plan = planShot(bump.speedKmh, this.cfg.mount ?? DEFAULT_MOUNT);
     const targetMs = bump.timestamp - plan.leadTime * 1000;
     const frame = this.grabber.grabNearest(targetMs);
