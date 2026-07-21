@@ -142,7 +142,7 @@ export function Recording({
         onTelemetry: (t) => {
           teleRef.current = t;
           setTele(t);
-          chartRef.current?.push(t.az);
+          chartRef.current?.push(t.profileMm);
           if (t.warn && settings.hapticWarnings) {
             const now = performance.now();
             if (now - lastWarnRef.current > 1500) {
@@ -375,9 +375,16 @@ export function Recording({
           </div>
         </div>
 
-        {/* Grafik gelombang */}
-        <div className="card glass" style={{ padding: "0.4rem 0.2rem 0.2rem", marginBottom: "0.6rem" }}>
-          <LiveChart chartRef={chartRef} height={92} range={4} />
+        {/* Grafik tinggi profil jalan (mm) */}
+        <div className="card glass" style={{ padding: "0.5rem 0.6rem 0.2rem", marginBottom: "0.6rem" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 2 }}>
+            <span className="label">Tinggi profil jalan</span>
+            <span className="mono" style={{ fontSize: "0.82rem" }}>
+              <span className="muted" style={{ fontSize: "0.7rem" }}>gelombang </span>
+              <b style={{ color: "var(--marka)" }}>{formatMm(t?.profilePeakMm ?? 0)}</b>
+            </span>
+          </div>
+          <LiveChart chartRef={chartRef} height={90} unit="mm" minRange={10} />
         </div>
 
         {/* Baris data */}
@@ -420,6 +427,14 @@ export function Recording({
       </div>
     </div>
   );
+}
+
+/** Amplitudo tinggi profil: mm di bawah 10 cm, cm di atasnya. */
+function formatMm(mm: number): string {
+  const v = Math.abs(mm);
+  if (v >= 100) return `${(v / 10).toFixed(1)} cm`;
+  if (v >= 10) return `${v.toFixed(0)} mm`;
+  return `${v.toFixed(1)} mm`;
 }
 
 function MiniStat({ label, value }: { label: string; value: string }) {

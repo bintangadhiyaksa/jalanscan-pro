@@ -20,6 +20,7 @@ import {
   type Vec3,
 } from "@/lib/core/orientation";
 import { StreamingFilter, designBandpass } from "@/lib/core/filters";
+import { StreamingElevation, RollingAmplitude } from "@/lib/core/elevation";
 import { BumpDetector, type BumpEvent, type BumpThresholds } from "@/lib/core/bumps";
 import {
   estimateIri,
@@ -72,6 +73,10 @@ export interface LiveTelemetry {
   yaw: number;
   eIri: number;
   rmsG: number;
+  /** Tinggi profil terkini relatif garis dasar bergerak, milimeter. */
+  profileMm: number;
+  /** Amplitudo gelombang puncak-ke-puncak jendela pendek, milimeter. */
+  profilePeakMm: number;
   bumpCount: number;
   lastBump?: BumpEvent;
   photoCount: number;
@@ -122,6 +127,8 @@ export class Recorder {
 
   private fusion = new MadgwickFusion(0.04);
   private bandpass: StreamingFilter;
+  private elevation: StreamingElevation;
+  private amplitude: RollingAmplitude;
   private detector: BumpDetector;
   private governor: SpeedGovernor;
   private track: TrackAccumulator = createTrack();
@@ -139,6 +146,8 @@ export class Recorder {
   private rmsSquares: number[] = [];
   private rmsMax = 0;
   private eIri = 0;
+  private profileMm = 0;
+  private profilePeakMm = 0;
   private lastVerdict: SpeedVerdict | null = null;
   private lastBump?: BumpEvent;
   private bumpCount = 0;
@@ -163,6 +172,8 @@ export class Recorder {
     this.bandpass = new StreamingFilter(
       designBandpass(0.5, Math.min(30, nyquist * 0.9), cfg.sampleHz, 4),
     );
+    this.elevation = new StreamingElevation(cfg.sampleHz);
+    this.amplitude = new RollingAmplitude(1.2, cfg.sampleHz);
     this.detector = new BumpDetector({
       sampleHz: cfg.sampleHz,
       thresholds: cfg.bumpThresholds,
@@ -252,6 +263,11 @@ export class Recorder {
     const vehicle = toVehicleFrame(m.accel, cal);
     const azDynamic = vehicle.z - GRAVITY;
     this.currentAz = azDynamic;
+
+    // Tinggi profil langsung (mm): integrasi ganda kausal ber-highpass.
+    const el = this.elevation.push(azDynamic, m.dt);
+    this.profileMm = el.mm;
+    this.profilePeakMm = this.amplitude.push(el.mm);
 
     // 3. Odometer antar-fix: teruskan jarak dari kecepatan terakhir.
     this.distanceM += (this.speedKmh / 3.6) * m.dt;
@@ -382,6 +398,8 @@ export class Recorder {
       yaw: Number.isFinite(this.headingDeg) ? this.headingDeg : this.currentEuler.yaw,
       eIri: this.eIri,
       rmsG: rms,
+      profileMm: this.profileMm,
+      profilePeakMm: this.profilePeakMm,
       bumpCount: this.bumpCount,
       lastBump: this.lastBump,
       photoCount: this.photoCount,

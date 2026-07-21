@@ -15,6 +15,29 @@ import { useEffect, useRef, useState } from "react";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type MapLibre from "maplibre-gl";
 import { MapCanvas, type MapPoint } from "./MapCanvas";
+import { GoogleRouteMap } from "./GoogleRouteMap";
+import { hasGoogleMaps } from "@/lib/maps/google";
+
+interface RouteMapProps {
+  points: MapPoint[];
+  heading?: number;
+  live?: boolean;
+  interactive?: boolean;
+  height?: number | string;
+}
+
+/**
+ * Pemilih penyedia peta. Urutan: Google Maps (bila kunci terpasang) →
+ * MapLibre gratis → peta kanvas luring. Setiap tingkat jatuh ke tingkat
+ * berikutnya bila gagal, jadi peta selalu tampil.
+ */
+export function RouteMap(props: RouteMapProps) {
+  const [googleFailed, setGoogleFailed] = useState(false);
+  if (hasGoogleMaps() && !googleFailed) {
+    return <GoogleRouteMap {...props} onFail={() => setGoogleFailed(true)} />;
+  }
+  return <MapLibreRouteMap {...props} />;
+}
 
 const STYLE_DARK = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
 const STYLE_LIGHT = "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json";
@@ -48,19 +71,13 @@ function routeFeatures(points: MapPoint[]) {
   return { type: "FeatureCollection", features } as GeoJSON.FeatureCollection;
 }
 
-export function RouteMap({
+function MapLibreRouteMap({
   points,
   heading = 0,
   live = true,
   interactive = false,
   height = "100%",
-}: {
-  points: MapPoint[];
-  heading?: number;
-  live?: boolean;
-  interactive?: boolean;
-  height?: number | string;
-}) {
+}: RouteMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibre.Map | null>(null);
   const markerRef = useRef<MapLibre.Marker | null>(null);

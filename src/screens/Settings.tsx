@@ -2,6 +2,7 @@
 
 import { useApp } from "@/state/AppContext";
 import { Field, TopBar, Toggle, Segmented, Eyebrow } from "@/components/ui";
+import { hasGoogleMaps } from "@/lib/maps/google";
 import type { Nav } from "./nav";
 
 export function Settings({ nav }: { nav: Nav }) {
@@ -102,6 +103,37 @@ export function Settings({ nav }: { nav: Nav }) {
             >
               Tonton ulang tutorial
             </button>
+          </section>
+
+          {/* Pemasangan & peta */}
+          <section className="stack" style={{ gap: "0.7rem" }}>
+            <Eyebrow>Pemasangan & peta</Eyebrow>
+
+            <div className="card card-pad" style={{ display: "flex", alignItems: "center", gap: "0.7rem" }}>
+              <span className={`dot ${hasGoogleMaps() ? "ok" : "warn"}`} style={{ width: 11, height: 11 }} />
+              <div style={{ flex: 1, fontSize: "0.85rem" }}>
+                Peta: <b>{hasGoogleMaps() ? "Google Maps" : "MapLibre (gratis)"}</b>
+                <div className="muted" style={{ fontSize: "0.76rem" }}>
+                  {hasGoogleMaps()
+                    ? "Kunci Google terpasang."
+                    : "Isi NEXT_PUBLIC_GOOGLE_MAPS_KEY di .env.local untuk memakai Google Maps."}
+                </div>
+              </div>
+            </div>
+
+            <details className="card card-pad">
+              <summary style={{ cursor: "pointer", fontWeight: 600 }}>Cara pakai di iPhone / Android</summary>
+              <ol className="muted" style={{ margin: "0.7rem 0 0", paddingLeft: "1.1rem", fontSize: "0.85rem", lineHeight: 1.7 }}>
+                <li>Aplikasi harus diakses lewat <b>HTTPS</b> — sensor gerak iOS menolak HTTP biasa.</li>
+                <li>
+                  Cara tercepat: sebar ke <b>Vercel</b> (gratis) → dapat alamat https, buka di HP.
+                  Atau untuk uji cepat di WiFi yang sama, jalankan <span className="mono">npm run tunnel</span> lalu
+                  buka alamat <span className="mono">loca.lt</span> yang muncul.
+                </li>
+                <li>Di iPhone (Safari): tombol <b>Bagikan</b> → <b>Tambahkan ke Layar Utama</b>.</li>
+                <li>Buka dari ikon layar utama → izinkan Lokasi, Gerak & Kamera saat diminta.</li>
+              </ol>
+            </details>
           </section>
 
           <div className="card card-pad" style={{ display: "flex", alignItems: "center", gap: "0.7rem" }}>
