@@ -248,6 +248,9 @@ export function Settings({ nav }: { nav: Nav }) {
           <p className="muted" style={{ fontSize: "0.72rem", textAlign: "center" }}>
             JalanScan Pro · data terenkripsi AES-256 di perangkat · ekspor bertanda tangan Ed25519
           </p>
+          <p className="muted mono" style={{ fontSize: "0.68rem", textAlign: "center", marginTop: "-0.6rem" }}>
+            versi build {process.env.BUILD_TIME ? new Date(process.env.BUILD_TIME).toLocaleString("id-ID") : "?"} · {process.env.BUILD_COMMIT ?? "?"}
+          </p>
           <div style={{ height: "1.5rem" }} />
         </div>
       </div>
