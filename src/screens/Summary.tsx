@@ -9,6 +9,7 @@ import {
   getSessionBumps,
   listPhotos,
   getPhotoBytes,
+  saveProject,
 } from "@/lib/store/db";
 import { analyzeSession, bumpSignatureSeries, type SessionAnalysis } from "@/lib/recording/analysis";
 import { buildSessionZip, downloadBlob, sessionFolderName } from "@/lib/export/session";
@@ -65,6 +66,8 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
   const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({});
   const [exporting, setExporting] = useState(false);
   const [tab, setTab] = useState<"ringkasan" | "grafik" | "seksi" | "foto">("ringkasan");
+  const [refIri, setRefIri] = useState("");
+  const [kMsg, setKMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!vault) return;
@@ -145,6 +148,39 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
       }
     }
     return best && gap < 80 ? best : undefined;
+  };
+
+  const reanalyzeWith = (thresholds: Project["thresholds"], coefficient: number) =>
+    analyzeSession(samples, thresholds, {
+      coefficient,
+      sectionLengthM: settings?.sectionLengthM ?? 100,
+      fineLengthM: settings?.segmentLengthM ?? 25,
+      concernCount: settings?.concernCount ?? 10,
+    });
+
+  const applyK = async () => {
+    if (!vault || !project || !analysis) return;
+    const ref = parseFloat(refIri.replace(",", "."));
+    if (!Number.isFinite(ref) || ref <= 0 || analysis.iriRaw <= 0) {
+      setKMsg("Masukkan IRI acuan yang valid (mis. 5.2).");
+      return;
+    }
+    const K = ref / analysis.iriRaw;
+    const updated = { ...project, iriCoefficient: K, updatedAt: Date.now() };
+    await saveProject(vault, updated);
+    setProject(updated);
+    setAnalysis(reanalyzeWith(updated.thresholds, K));
+    setRefIri("");
+    setKMsg(`K disetel ${K.toFixed(2)} — IRI ruas kini ≈ ${ref.toFixed(2)} m/km. Berlaku untuk seluruh sesi proyek ini.`);
+  };
+
+  const resetK = async () => {
+    if (!vault || !project) return;
+    const updated = { ...project, iriCoefficient: 1, updatedAt: Date.now() };
+    await saveProject(vault, updated);
+    setProject(updated);
+    setAnalysis(reanalyzeWith(updated.thresholds, 1));
+    setKMsg("K dikembalikan ke 1,00 (tanpa kalibrasi).");
   };
 
   const doExport = async () => {
@@ -256,6 +292,30 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
                   <div className="muted" style={{ fontSize: "0.72rem" }}>Skala IRI internasional (&lt;2 Sangat Baik · &lt;3,5 Baik · &lt;5 Sedang · &lt;7,5 Buruk · ≥7,5 Sangat Buruk)</div>
                 </div>
                 <b className="mono" style={{ color: iriGrade5(a.iri).color }}>{a.iri.toFixed(2)}</b>
+              </div>
+
+              {/* Kalibrasi akurasi (koefisien K) — bikin IRI cocok ke acuan */}
+              <div className="card card-pad">
+                <div className="label" style={{ marginBottom: 6 }}>Kalibrasi akurasi (koefisien K)</div>
+                <p className="muted" style={{ fontSize: "0.78rem", margin: "0 0 8px" }}>
+                  IRI = model × K. Sekarang K = <b>{a.coefficient.toFixed(2)}</b> (IRI model mentah {a.iriRaw.toFixed(2)}). Punya IRI acuan untuk ruas ini (dari alat/aplikasi lain)? Masukkan — K disetel otomatis agar hasil cocok.
+                </p>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input
+                    className="input mono"
+                    inputMode="decimal"
+                    placeholder="IRI acuan, mis. 5.2"
+                    value={refIri}
+                    onChange={(e) => setRefIri(e.target.value)}
+                    style={{ flex: 1 }}
+                  />
+                  <button className="btn btn-primary" onClick={applyK} disabled={!refIri.trim()}>Setel K</button>
+                </div>
+                {a.coefficient !== 1 && (
+                  <button className="btn btn-block" style={{ marginTop: 6 }} onClick={resetK}>Reset K = 1,00</button>
+                )}
+                {kMsg && <div className="mono" style={{ fontSize: "0.74rem", marginTop: 6, color: "var(--baik)" }}>{kMsg}</div>}
+                <p className="muted" style={{ fontSize: "0.72rem", marginTop: 6 }}>Cukup sekali per kendaraan/ruas acuan. Berlaku untuk seluruh sesi proyek ini.</p>
               </div>
 
               {/* Metrik kekasaran multi-satuan */}
