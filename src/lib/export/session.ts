@@ -15,7 +15,7 @@ import { ZipWriter } from "./zip";
 import { buildXlsx, type Cell, type CellStyle, type Sheet } from "./xlsx";
 import { sha256Hex, generateSigningKeys, signBytes } from "@/lib/store/crypto";
 import { formatStationing, toGeoJsonRoute, type TrackPoint } from "@/lib/core/geo";
-import { CONDITION_LABEL, iriGrade5, type ConditionClass } from "@/lib/core/iri";
+import { CONDITION_LABEL, iriGrade5, classifyIri, type ConditionClass, type IriThresholds } from "@/lib/core/iri";
 import { BUMP_LABEL, type BumpEvent } from "@/lib/core/bumps";
 import {
   deviationGraphSvg,
@@ -24,10 +24,12 @@ import {
   routeSchematicSvg,
   locationThumbSvg,
   bumpSignatureSvg,
+  vehicleDiagramSvg,
   CONDITION_HEX,
   LIGHT_THEME,
 } from "@/lib/report/charts";
 import { staticMapUrl, osmLink } from "@/lib/maps/staticmap";
+import { DEFAULT_MOUNT, type MountGeometry } from "@/lib/core/geometry";
 import type { Vault } from "@/lib/store/crypto";
 import type { Project, SessionMeta, Sample, PhotoMeta } from "@/lib/store/types";
 import { bumpSignatureSeries, type SessionAnalysis } from "@/lib/recording/analysis";
@@ -40,6 +42,30 @@ export interface SessionBundle {
   photos: PhotoMeta[];
   analysis: SessionAnalysis;
   track: TrackPoint[];
+  /** Geometri pemasangan untuk diagram kendaraan di laporan (opsional). */
+  mount?: MountGeometry;
+}
+
+/** Agregasi seksi menjadi bin 1 km (untuk "laporan per kilometer"). */
+function perKmBins(
+  a: SessionAnalysis,
+  thresholds: IriThresholds,
+): { km: number; iri: number; condition: ConditionClass; lengthM: number }[] {
+  const bins = new Map<number, { iriLen: number; len: number }>();
+  for (const s of a.sections) {
+    const km = Math.floor(s.startM / 1000);
+    const len = s.endM - s.startM;
+    const b = bins.get(km) ?? { iriLen: 0, len: 0 };
+    b.iriLen += s.iri * len;
+    b.len += len;
+    bins.set(km, b);
+  }
+  const out: { km: number; iri: number; condition: ConditionClass; lengthM: number }[] = [];
+  for (const [km, b] of [...bins.entries()].sort((x, y) => x[0] - y[0])) {
+    const iri = b.len > 0 ? b.iriLen / b.len : 0;
+    out.push({ km, iri, condition: classifyIri(iri, thresholds), lengthM: b.len });
+  }
+  return out;
 }
 
 const COND_ORDER: ConditionClass[] = ["baik", "sedang", "rusak_ringan", "rusak_berat"];
@@ -135,6 +161,128 @@ function photosCsv(photos: PhotoMeta[], staOffset: number): string {
     ]);
   }
   return csv(rows);
+}
+
+/* ----------------------------- paket peran ------------------------------ */
+
+/** Ambang gawat darurat (Very Poor internasional) — perlu tindakan segera. */
+const URGENT_IRI = 7.5;
+
+interface DamageItem {
+  km: number;
+  sta: string;
+  lat?: number;
+  lon?: number;
+  jenis: string;
+  keparahan: string;
+  nilai: string;
+  urgent: boolean;
+}
+
+function nearestTrack(track: TrackPoint[], distanceM: number): TrackPoint | undefined {
+  let best: TrackPoint | undefined;
+  let gap = Infinity;
+  for (const p of track) {
+    const g = Math.abs(p.distanceM - distanceM);
+    if (g < gap) { gap = g; best = p; }
+  }
+  return best;
+}
+
+function collectDamages(project: Project, b: SessionBundle): DamageItem[] {
+  const off = project.staOffsetM;
+  const items: DamageItem[] = [];
+  // Lubang (point defect) dari guncangan sedang & berat.
+  for (const bp of b.bumps) {
+    if (bp.severity === "ringan") continue;
+    items.push({
+      km: bp.distanceM / 1000,
+      sta: formatStationing(bp.distanceM + off),
+      lat: bp.latitude,
+      lon: bp.longitude,
+      jenis: "Lubang/guncangan",
+      keparahan: BUMP_LABEL[bp.severity],
+      nilai: `${bp.normalizedG.toFixed(2)} g`,
+      urgent: bp.severity === "berat",
+    });
+  }
+  // Seksi dengan kondisi buruk (rusak ringan/berat) dari IRI. Koordinat diambil
+  // dari titik rute terdekat dengan tengah seksi bila tersedia.
+  for (const s of b.analysis.sections) {
+    if (s.condition !== "rusak_ringan" && s.condition !== "rusak_berat") continue;
+    const midM = (s.startM + s.endM) / 2;
+    const near = nearestTrack(b.track, midM);
+    items.push({
+      km: s.startM / 1000,
+      sta: formatStationing(s.startM + off),
+      lat: near?.latitude,
+      lon: near?.longitude,
+      jenis: "Ruas rusak (IRI)",
+      keparahan: CONDITION_LABEL[s.condition],
+      nilai: `IRI ${s.iri.toFixed(2)}`,
+      urgent: s.iri >= URGENT_IRI,
+    });
+  }
+  return items.sort((a, z) => a.km - z.km);
+}
+
+function rolePackets(project: Project, b: SessionBundle, folder: string): Array<{ path: string; data: string }> {
+  const damages = collectDamages(project, b);
+  const urgent = damages.filter((d) => d.urgent);
+
+  const dmgRows = (list: DamageItem[]): unknown[][] => [
+    ["prioritas", "km_dari_start", "sta", "jenis", "keparahan", "nilai", "lat", "lon"],
+    ...list.map((d, i) => [
+      d.urgent ? "GAWAT DARURAT" : `${i + 1}`,
+      d.km.toFixed(2), d.sta, d.jenis, d.keparahan, d.nilai,
+      d.lat?.toFixed(6) ?? "", d.lon?.toFixed(6) ?? "",
+    ]),
+  ];
+
+  const roadTitle = `${esc(project.roadName)} · Jalur ${b.meta.arah} · Lajur ${b.meta.lajur} · ${dateStamp(b.meta.startedAt)}`;
+
+  const roleHtml = (judul: string, sub: string, list: DamageItem[], aksi: string): string => {
+    const rows = list
+      .map(
+        (d) =>
+          `<tr class="${d.urgent ? "urg" : ""}"><td>${d.urgent ? "🔴 SEGERA" : "—"}</td><td class="n">KM ${d.km.toFixed(2)}</td><td>${d.sta}</td><td>${d.jenis}</td><td>${d.keparahan}</td><td class="n">${d.nilai}</td><td>${d.lat != null && d.lon != null ? `<a href="${osmLink(d.lat, d.lon)}">${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}</a>` : "-"}</td></tr>`,
+      )
+      .join("");
+    return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${judul} — ${roadTitle}</title>
+<style>body{font:14px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;color:#0f171b;margin:0;padding:1.4rem;max-width:60rem;margin:auto}
+h1{font-size:1.3rem;margin:0 0 .2rem}.sub{color:#6b7a81;margin:0 0 1rem}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{border:1px solid #e1e5e7;padding:6px 9px;text-align:left}th{background:#f6f8f9}
+.n{text-align:right;font-variant-numeric:tabular-nums}.urg{background:#fde8e6}.urg td:first-child{color:#d23b2e;font-weight:700}
+.box{border:1px solid #e1e5e7;border-radius:8px;padding:.8rem 1rem;margin:.8rem 0;background:#f6f8f9}</style></head><body>
+<h1>${judul}</h1><p class="sub">${roadTitle}</p>
+<div class="box"><b>Tindakan:</b> ${aksi}<br><b>Total titik:</b> ${list.length} · <b>Gawat darurat:</b> ${list.filter((d) => d.urgent).length}</div>
+${list.length ? `<table><thead><tr><th>Status</th><th class="n">KM</th><th>STA</th><th>Jenis</th><th>Keparahan</th><th class="n">Nilai</th><th>Koordinat</th></tr></thead><tbody>${rows}</tbody></table>` : "<p>Tidak ada titik yang memenuhi kriteria.</p>"}
+<p class="sub" style="margin-top:1.4rem">Dibuat JalanScan Pro · ${new Date().toLocaleString("id-ID")}</p>
+</body></html>`;
+  };
+
+  return [
+    // ASSET (pelaksana perbaikan): semua kerusakan.
+    { path: `${folder}/peran/asset_perbaikan.csv`, data: csv(dmgRows(damages)) },
+    { path: `${folder}/peran/asset_perbaikan.html`, data: roleHtml("Perintah Kerja — ASSET (Perbaikan)", "", damages, "Perbaiki/lapisi titik-titik kerusakan berikut sesuai prioritas. Titik GAWAT DARURAT didahulukan.") },
+    // SENKOM (pasang rambu): hanya gawat darurat.
+    { path: `${folder}/peran/senkom_pasang_tanda.csv`, data: csv(dmgRows(urgent)) },
+    { path: `${folder}/peran/senkom_pasang_tanda.html`, data: roleHtml("Pemasangan Rambu — SENKOM", "", urgent, "Pasang rambu peringatan / pengaman sementara di titik gawat darurat berikut sampai perbaikan selesai.") },
+    // OPERATOR: pointer ke laporan lengkap.
+    {
+      path: `${folder}/peran/operator_baca_ini.txt`,
+      data: [
+        "PAKET UNTUK OPERATOR / SURVEYOR",
+        "================================",
+        `Ruas : ${project.roadName}`,
+        `Sesi : Jalur ${b.meta.arah} · Lajur ${b.meta.lajur} · ${dateStamp(b.meta.startedAt)}`,
+        "",
+        "Laporan lengkap ada di laporan.html (buka lalu Print -> Save as PDF) dan laporan.xlsx.",
+        "Bagikan folder peran/asset_perbaikan.* ke tim ASSET, dan peran/senkom_pasang_tanda.* ke SENKOM.",
+        `Total kerusakan: ${damages.length}. Gawat darurat (perlu tindakan segera): ${urgent.length}.`,
+      ].join("\n"),
+    },
+  ];
 }
 
 /* --------------------------------- JSON --------------------------------- */
@@ -328,9 +476,9 @@ function reportHtml(
     .join("");
 
   const bumpSection = b.bumps.length
-    ? `<h2>Anomali / lubang (${b.bumps.length})</h2>
+    ? `<h2>Laporan per kerusakan (${b.bumps.length})</h2>
       <table><thead><tr><th class="n">#</th><th class="n">KM</th><th>STA</th><th>Keparahan</th><th class="n">g</th><th class="n">km/j</th><th>Koordinat</th></tr></thead><tbody>${bumpTable}</tbody></table>
-      <p class="muted" style="margin:.6rem 0 0">Detail lubang terberat (foto rewind + tanda-tangan guncangan ±2 dtk):</p>
+      <p class="muted" style="margin:.6rem 0 0">Detail lubang terberat (foto hasil rewind + tanda-tangan guncangan ±2 dtk + lokasi):</p>
       ${bumpCards}`
     : "";
 
@@ -339,6 +487,26 @@ function reportHtml(
   const deviation = deviationGraphSvg(a.profileMm, a.sections, a.spacingM, { theme: th, height: 190 });
   const fineBars = iriBarsSvg(a.fineSegments, project.thresholds, { theme: th, height: 170 });
   const sectionBars = iriBarsSvg(a.sections, project.thresholds, { theme: th, height: 150 });
+  const vehicle = vehicleDiagramSvg(b.mount ?? DEFAULT_MOUNT, { theme: th });
+
+  // Peta lokasi statik ruas (gambar peta asli, pusat = titik tengah rute).
+  const mid = routePts.length ? routePts[Math.floor(routePts.length / 2)] : null;
+  const routeMapImg = mid
+    ? `<a href="${osmLink(mid.lat, mid.lon, 15)}"><img class="mapimg" src="${staticMapUrl(mid.lat, mid.lon, { zoom: 14, w: 420, h: 260 })}" alt="peta ruas" onerror="this.style.display='none'"/></a>`
+    : "";
+
+  // Laporan per kilometer.
+  const kmBins = perKmBins(a, project.thresholds);
+  const perKmRows = kmBins
+    .map(
+      (k) =>
+        `<tr><td class="n">KM ${k.km}–${k.km + 1}</td><td class="n" style="color:${CONDITION_HEX[k.condition]};font-weight:600">${k.iri.toFixed(2)}</td><td>${CONDITION_LABEL[k.condition]} · ${iriGrade5(k.iri).en}</td><td class="n">${(k.lengthM / 1000).toFixed(2)}</td></tr>`,
+    )
+    .join("");
+  const perKmSection = kmBins.length
+    ? `<h2>Laporan per kilometer</h2>
+      <table><thead><tr><th>Segmen</th><th class="n">IRI m/km</th><th>Kondisi (lokal · int'l)</th><th class="n">Panjang km</th></tr></thead><tbody>${perKmRows}</tbody></table>`
+    : "";
 
   const distRows = COND_ORDER.map(
     (k) =>
@@ -406,6 +574,7 @@ table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{border:1px soli
 .chead{font-size:.95rem}.cmeta{color:#d23b2e;font-size:.85rem;margin:.2rem 0 .5rem}
 .cbody{display:grid;grid-template-columns:1fr 1fr;gap:.7rem;align-items:center}
 .cphoto{width:100%;border-radius:6px;max-height:230px;object-fit:cover}
+.mapimg{width:100%;border-radius:6px;display:block;border:1px solid var(--line)}
 .cphoto.noimg{display:grid;place-items:center;background:var(--panel);color:var(--muted);height:120px}
 .kmgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(9rem,1fr));gap:.6rem}
 .kmgrid figure{margin:0}.kmgrid img{width:100%;border-radius:6px;display:block}.kmgrid figcaption{font:600 .7rem/1.4 monospace;color:var(--muted);margin-top:.2rem}
@@ -446,14 +615,29 @@ table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{border:1px soli
 </div>
 
 <div class="two" style="margin-top:1rem">
-  <div class="card"><h3>Peta rute (skematik, per kondisi)</h3>${route}</div>
+  <div class="card"><h3>Peta rute (skematik, per kondisi)</h3>${route}${routeMapImg ? `<div style="margin-top:.5rem">${routeMapImg}</div>` : ""}</div>
   <div class="card"><h3>Deviasi profil sepanjang rute (mm)</h3>${deviation}</div>
 </div>
 
-<h2>IRI per segmen (${project.thresholds ? "" : ""}halus)</h2>
+<div class="two" style="margin-top:1rem">
+  <div class="card"><h3>Pemasangan kamera pada kendaraan</h3>${vehicle}
+    <p class="muted" style="margin:.4rem 0 0;font-size:.78rem">Foto lubang diambil MUNDUR sesuai kecepatan (garis pandang menyerempet ujung kap), agar lubang tertangkap sebelum ban melewatinya.</p></div>
+  <div class="card"><h3>Metrik kekasaran</h3>
+    <div class="inputs">
+      <span class="k">IRI ruas</span><span>${a.iri.toFixed(2)} m/km (${iriGrade5(a.iri).en})</span>
+      <span class="k">Naik-turun</span><span>${a.cmPerMeter.toFixed(2)} cm/m</span>
+      <span class="k">Total naik-turun</span><span>${(a.totalDeviationMm / 1000).toFixed(2)} m</span>
+      <span class="k">Per total km</span><span>${a.mPerKm.toFixed(2)} m/km</span>
+    </div>
+  </div>
+</div>
+
+<h2>IRI per segmen halus</h2>
 <div class="card">${fineBars}</div>
 <h2>IRI per seksi 100 m</h2>
 <div class="card">${sectionBars}</div>
+
+${perKmSection}
 
 <h2>Segmen perlu perhatian (top ${a.concerns.length})</h2>
 ${concerns}
@@ -552,6 +736,9 @@ export async function buildSessionZip(
   if (video) {
     files.push({ path: `${folder}/video.${videoExt(video.mime)}`, data: video.bytes });
   }
+
+  // Paket per peran (senkom / asset / operator) untuk distribusi tindakan.
+  for (const rf of rolePackets(project, bundle, folder)) files.push(rf);
 
   // Manifest: sidik SHA-256 tiap berkas.
   const manifestEntries: Array<{ path: string; sha256: string; bytes: number }> = [];

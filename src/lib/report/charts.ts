@@ -245,6 +245,90 @@ export function bumpSignatureSvg(
 }
 
 /**
+ * Grafik garis tren nilai antar-periode (mis. IRI rata per minggu/bulan), untuk
+ * melihat jalan membaik atau memburuk dari waktu ke waktu.
+ */
+export function trendLineSvg(
+  series: readonly { label: string; value: number }[],
+  opt: { width?: number; height?: number; theme?: SvgTheme; unit?: string } = {},
+): string {
+  const W = opt.width ?? 640;
+  const H = opt.height ?? 180;
+  const th = opt.theme ?? DARK_THEME;
+  const n = series.length;
+  if (n < 1) return emptySvg(W, H, th, "belum ada data periode");
+  if (n === 1) {
+    return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;display:block">
+      <text x="${W / 2}" y="${H / 2 - 6}" text-anchor="middle" font-family="monospace" font-size="22" fill="${th.text}">${f(series[0].value)}</text>
+      <text x="${W / 2}" y="${H / 2 + 16}" text-anchor="middle" font-family="monospace" font-size="11" fill="${th.text}">${esc(series[0].label)} · ${opt.unit ?? "m/km"}</text>
+    </svg>`;
+  }
+  const padL = 34, padB = 22, padT = 12;
+  const maxV = niceCeil(Math.max(...series.map((s) => s.value), 1));
+  const x = (i: number) => padL + (i / (n - 1)) * (W - padL - 8);
+  const y = (v: number) => padT + (1 - Math.min(1, v / maxV)) * (H - padT - padB);
+
+  let d = `M ${f(x(0))} ${f(y(series[0].value))}`;
+  for (let i = 1; i < n; i++) d += ` L ${f(x(i))} ${f(y(series[i].value))}`;
+
+  let dots = "";
+  for (let i = 0; i < n; i++) {
+    dots += `<circle cx="${f(x(i))}" cy="${f(y(series[i].value))}" r="3" fill="${th.line}"/>`;
+  }
+  // Label sumbu-x: hanya pertama & terakhir agar tak berdesakan.
+  const xlabels = `<text x="${f(x(0))}" y="${H - 6}" font-family="monospace" font-size="10" fill="${th.text}">${esc(series[0].label)}</text>
+    <text x="${f(x(n - 1))}" y="${H - 6}" text-anchor="end" font-family="monospace" font-size="10" fill="${th.text}">${esc(series[n - 1].label)}</text>`;
+
+  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;display:block">
+    <line x1="${padL}" y1="${f(y(0))}" x2="${W - 8}" y2="${f(y(0))}" stroke="${th.axis}" stroke-width="0.8"/>
+    <text x="4" y="${padT + 8}" font-family="monospace" font-size="10" fill="${th.text}">${f(maxV)}</text>
+    <text x="4" y="${f(y(0))}" font-family="monospace" font-size="10" fill="${th.text}">0</text>
+    <path d="${d}" fill="none" stroke="${th.line}" stroke-width="2" stroke-linejoin="round"/>
+    ${dots}${xlabels}
+  </svg>`;
+}
+
+/**
+ * Diagram skematik pemasangan kamera pada kendaraan (tampak samping), memakai
+ * geometri kalibrasi. Dipakai di laporan agar terlihat konfigurasi pengambilan
+ * gambar: tinggi kamera, ujung kap, dan as roda depan.
+ */
+export function vehicleDiagramSvg(
+  mount: { cameraHeight: number; hoodHeight: number; hoodDistance: number; axleDistance: number },
+  opt: { width?: number; height?: number; theme?: SvgTheme } = {},
+): string {
+  const W = opt.width ?? 520;
+  const H = opt.height ?? 220;
+  const th = opt.theme ?? LIGHT_THEME;
+  // Skala: jalan di bawah, kamera di dalam kabin. Petakan meter → piksel.
+  const maxX = Math.max(mount.hoodDistance + 1.5, mount.axleDistance + 1.5, 4);
+  const maxY = Math.max(mount.cameraHeight + 0.5, 2);
+  const padL = 46, padB = 34, padR = 14, padT = 14;
+  const sx = (W - padL - padR) / maxX;
+  const sy = (H - padT - padB) / maxY;
+  const px = (m: number) => padL + m * sx;
+  const py = (m: number) => H - padB - m * sy;
+
+  const road = `<line x1="${padL}" y1="${py(0)}" x2="${W - padR}" y2="${py(0)}" stroke="${th.text}" stroke-width="2"/>`;
+  // Bodi mobil sederhana (kotak kabin + kap miring).
+  const body = `<path d="M ${px(0)} ${py(mount.cameraHeight + 0.15)} L ${px(mount.hoodDistance * 0.55)} ${py(mount.cameraHeight + 0.15)} L ${px(mount.hoodDistance)} ${py(mount.hoodHeight)} L ${px(mount.hoodDistance)} ${py(0.35)} L ${px(0)} ${py(0.35)} Z" fill="${th.axis}55" stroke="${th.text}" stroke-width="1.2"/>`;
+  const wheel = (cx: number) => `<circle cx="${px(cx)}" cy="${py(0.32)}" r="${0.32 * sy}" fill="none" stroke="${th.text}" stroke-width="2"/>`;
+  const cam = `<circle cx="${px(0.15)}" cy="${py(mount.cameraHeight)}" r="5" fill="#d23b2e"/><text x="${px(0.15) + 8}" y="${py(mount.cameraHeight) + 4}" font-family="monospace" font-size="11" fill="${th.text}">kamera ${mount.cameraHeight} m</text>`;
+  // Garis pandang menyerempet ujung kap ke jalan.
+  const sight = `<line x1="${px(0.15)}" y1="${py(mount.cameraHeight)}" x2="${px(mount.hoodDistance)}" y2="${py(mount.hoodHeight)}" stroke="#d23b2e" stroke-width="1" stroke-dasharray="4 3"/>`;
+  const axle = `<line x1="${px(mount.axleDistance)}" y1="${py(0)}" x2="${px(mount.axleDistance)}" y2="${py(mount.cameraHeight)}" stroke="${th.axis}" stroke-width="0.8" stroke-dasharray="3 3"/><text x="${px(mount.axleDistance) + 3}" y="${py(mount.cameraHeight) + 12}" font-family="monospace" font-size="10" fill="${th.text}">as roda ${mount.axleDistance} m</text>`;
+
+  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;display:block">
+    ${road}${body}${wheel(mount.hoodDistance * 0.85)}${wheel(0.6)}${sight}${axle}${cam}
+    <text x="${padL}" y="${H - 8}" font-family="monospace" font-size="10" fill="${th.text}">arah maju →</text>
+  </svg>`;
+}
+
+function esc(s: string): string {
+  return s.replace(/[&<>]/g, (c) => (c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;"));
+}
+
+/**
  * Peta lokasi mini: seluruh rute digambar samar, satu titik ditandai — dipakai
  * sebagai "screenshot lokasi di peta" tiap bump/anomali, on-device tanpa kunci.
  */

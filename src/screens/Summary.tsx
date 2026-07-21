@@ -152,7 +152,7 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
     setExporting(true);
     try {
       const zip = await buildSessionZip(vault, project, {
-        meta, samples, bumps, photos, analysis, track: trackFromSamples(samples),
+        meta, samples, bumps, photos, analysis, track: trackFromSamples(samples), mount: settings?.mount,
       });
       downloadBlob(zip, `${sessionFolderName(meta)}.zip`);
     } finally {
@@ -172,6 +172,9 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
   const a = analysis;
   const off = project.staOffsetM;
   const bumpsPerKm = a.lengthM > 0 ? (bumps.length / a.lengthM) * 1000 : 0;
+  const urgentCount =
+    bumps.filter((b) => b.severity === "berat").length +
+    a.sections.filter((s) => s.iri >= 7.5).length;
 
   const TABS = [
     { id: "ringkasan", label: "Ringkasan" },
@@ -218,6 +221,13 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
             <div className="card card-pad" style={{ background: "var(--sedang-bg)", borderColor: "var(--sedang)", color: "var(--sedang)" }}>
               <strong>Disarankan diulang.</strong>
               <span style={{ color: "var(--ink-2)", fontSize: "0.85rem" }}> {(100 - a.validPercent).toFixed(0)}% data di luar jendela kecepatan.</span>
+            </div>
+          )}
+
+          {urgentCount > 0 && (
+            <div className="card card-pad" style={{ background: "var(--berat-bg)", borderColor: "var(--berat)", color: "var(--berat)" }}>
+              <strong>🔴 {urgentCount} titik gawat darurat</strong>
+              <span style={{ color: "var(--ink-2)", fontSize: "0.85rem" }}> (lubang berat / IRI ≥ 7,5). Ekspor berisi paket SENKOM untuk pemasangan rambu & ASSET untuk perbaikan.</span>
             </div>
           )}
 
@@ -433,7 +443,7 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
             {exporting ? "Menyusun ZIP…" : "⤓ Ekspor lengkap (Excel, HTML, CSV, foto, tanda tangan)"}
           </button>
           <p className="muted" style={{ fontSize: "0.74rem", textAlign: "center", marginTop: "-0.3rem" }}>
-            laporan.xlsx · laporan.html · seksi_iri.csv · sampel_mentah.csv · rute.geojson · foto lubang & kilometer · manifest Ed25519
+            laporan.html (→PDF) · laporan.xlsx (audit) · CSV · rute.geojson · foto lubang & kilometer · video · peran/ (senkom·asset·operator) · manifest Ed25519
           </p>
           <div style={{ height: "1.5rem" }} />
         </div>
