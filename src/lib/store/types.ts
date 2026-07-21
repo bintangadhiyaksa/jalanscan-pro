@@ -162,6 +162,8 @@ export interface AppSettings {
   mount: MountGeometry;
   /** Nyalakan peringatan getar/nada saat kecepatan menyimpang. */
   hapticWarnings: boolean;
+  /** Notifikasi + getar kuat saat lubang berat (gawat darurat) terdeteksi. */
+  urgentNotify: boolean;
   /**
    * Mode demo: pakai simulasi berkendara alih-alih sensor asli. MATI secara
    * baku — untuk pemakaian nyata di HP harus mati. Berguna hanya untuk mencoba

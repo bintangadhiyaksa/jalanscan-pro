@@ -4,6 +4,7 @@ import { useApp } from "@/state/AppContext";
 import { Field, TopBar, Toggle, Segmented, Eyebrow } from "@/components/ui";
 import { hasGoogleMaps } from "@/lib/maps/google";
 import { planShot } from "@/lib/core/geometry";
+import { requestNotify } from "@/lib/notify";
 import type { Nav } from "./nav";
 
 export function Settings({ nav }: { nav: Nav }) {
@@ -141,6 +142,15 @@ export function Settings({ nav }: { nav: Nav }) {
               <input type="range" min={0} max={2000} step={100} value={settings.photoIntervalM} onChange={(e) => updateSettings({ photoIntervalM: Number(e.target.value) })} />
             </Field>
             <Toggle label="Simpan video mentah" hint="Selain data terekap. Menambah ukuran ekspor secara signifikan." checked={settings.saveVideo} onChange={(v) => updateSettings({ saveVideo: v })} />
+            <Toggle
+              label="Notifikasi gawat darurat"
+              hint="Getar kuat + notifikasi saat lubang BERAT terdeteksi ketika merekam."
+              checked={settings.urgentNotify}
+              onChange={async (v) => {
+                if (v) await requestNotify();
+                updateSettings({ urgentNotify: v });
+              }}
+            />
           </section>
 
           {/* Analisis & akurasi */}

@@ -10,6 +10,7 @@ import {
   type SensorSource,
 } from "@/lib/sensors/stream";
 import { requestMotion } from "@/lib/sensors/permissions";
+import { notify } from "@/lib/notify";
 import { Recorder, type LiveTelemetry, type PhotoCapture } from "@/lib/recording/recorder";
 import { startCamera, startSimulatedCamera, type CameraController } from "@/lib/recording/camera";
 import { analyzeSession } from "@/lib/recording/analysis";
@@ -212,7 +213,15 @@ export function Recording({
         onBump: (e) => {
           bumpsRef.current.push(e);
           setFlash(e);
-          navigator.vibrate?.(40);
+          if (e.severity === "berat") {
+            // Gawat darurat: getar kuat + notifikasi lokal (best-effort).
+            navigator.vibrate?.([200, 80, 200, 80, 200]);
+            if (settings.urgentNotify) {
+              notify("⚠ Lubang berat terdeteksi", `KM ${(e.distanceM / 1000).toFixed(2)} · ${e.normalizedG.toFixed(2)} g — perlu perhatian.`);
+            }
+          } else {
+            navigator.vibrate?.(40);
+          }
           setTimeout(() => setFlash((f) => (f === e ? null : f)), 900);
         },
         onPhoto: (p) => {

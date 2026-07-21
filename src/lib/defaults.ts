@@ -25,6 +25,7 @@ export function defaultSettings(operatorKey: string): AppSettings {
     iriCoefficient: 1,
     mount: { ...DEFAULT_MOUNT },
     hapticWarnings: true,
+    urgentNotify: true,
     demoMode: false,
     theme: "auto",
   };
