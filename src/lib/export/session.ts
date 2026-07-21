@@ -591,6 +591,7 @@ table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{border:1px soli
 .mapimg{width:100%;border-radius:6px;display:block;border:1px solid var(--line)}
 .legend{display:flex;flex-wrap:wrap;gap:.6rem;font-size:.74rem;color:var(--muted);margin-top:.5rem}
 .legend span{display:inline-flex;align-items:center;gap:.3rem}.legend i{width:12px;height:12px;border-radius:3px;display:inline-block}
+.fml{font-family:ui-monospace,monospace;font-size:13px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:.5rem .7rem;overflow-x:auto;line-height:1.7}
 .cphoto.noimg{display:grid;place-items:center;background:var(--panel);color:var(--muted);height:120px}
 .kmgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(9rem,1fr));gap:.6rem}
 .kmgrid figure{margin:0}.kmgrid img{width:100%;border-radius:6px;display:block}.kmgrid figcaption{font:600 .7rem/1.4 monospace;color:var(--muted);margin-top:.2rem}
@@ -676,6 +677,23 @@ ${bumpSection}
 <table><thead><tr><th>STA awal</th><th>STA akhir</th><th class="n">IRI</th><th>Kondisi</th><th class="n">Ʃ|Δ| mm</th><th class="n">Peak mm</th><th class="n">km/j</th></tr></thead><tbody>${sectionTable}</tbody></table>
 
 ${kmGallery}
+
+<h2>Metodologi &amp; rumus</h2>
+<div class="card">
+  <p style="margin:0 0 .6rem">Pengukuran mengikuti definisi IRI standar (ASTM E1926 / Sayers): simulasi <b>quarter-car "golden car"</b> dijalankan pada kecepatan tetap 80 km/j dengan sampel profil tiap 0,25 m.</p>
+  <div class="fml">IRI = (1 / L) · Σ | ż<sub>s</sub> − ż<sub>u</sub> | · Δt ,&nbsp;&nbsp; Δt = 0,25 m ÷ (80/3,6 m/s)</div>
+  <p style="margin:.6rem 0 .3rem">Keadaan kendaraan [z<sub>s</sub>, ż<sub>s</sub>, z<sub>u</sub>, ż<sub>u</sub>] mengikuti persamaan golden car (parameter baku, tak boleh diubah):</p>
+  <div class="fml">z̈<sub>s</sub> = −k₂(z<sub>s</sub>−z<sub>u</sub>) − c(ż<sub>s</sub>−ż<sub>u</sub>)<br>z̈<sub>u</sub> = [ k₂(z<sub>s</sub>−z<sub>u</sub>) + c(ż<sub>s</sub>−ż<sub>u</sub>) − k₁(z<sub>u</sub>−y) ] / μ<br>k₁=653 s⁻² · k₂=63,3 s⁻² · c=6,0 s⁻¹ · μ=0,15</div>
+  <p style="margin:.6rem 0 .3rem">Profil jalan y(x) direkonstruksi dari percepatan vertikal a<sub>z</sub> (kerangka kendaraan, sesudah zeroing orientasi) dengan integrasi ganda + penapisan high-pass fasa-nol (Butterworth orde-4, 0,5 Hz) tiap tahap, lalu di-resample ke jarak 0,25 m:</p>
+  <div class="fml">y(x) = ∬ a<sub>z</sub> dt²&nbsp; (tiap tahap difilter maju-mundur agar bebas hanyut)</div>
+  <p style="margin:.6rem 0 .3rem">IRI yang tampil saat merekam memakai quarter-car <b>streaming</b> (diskretisasi first-order hold) atas jendela bergulir 120 m — metode yang sama dengan hasil akhir, sehingga live ≈ laporan.</p>
+  <p style="margin:.6rem 0 .3rem">Keparahan guncangan dinormalkan ke kecepatan acuan agar tak bergantung gaya menyetir:</p>
+  <div class="fml">a<sub>ref</sub> = a<sub>puncak</sub> · (v<sub>ref</sub> / v)<sup>β</sup> ,&nbsp; v<sub>ref</sub> = 60 km/j</div>
+  <p style="margin:.6rem 0 .3rem">Kalibrasi ke alat/standar acuan memakai koefisien K (proyek ini: <b>K = ${a.coefficient}</b>):</p>
+  <div class="fml">IRI<sub>lapor</sub> = IRI<sub>model</sub> × K&nbsp;&nbsp;→&nbsp;&nbsp;${a.iriRaw.toFixed(2)} × ${a.coefficient} = ${a.iri.toFixed(2)} m/km</div>
+  <p style="margin:.6rem 0 .3rem">Metrik kekasaran tambahan (dari profil, mm): Ʃ|Δ| = Σ|y<sub>i</sub>−y<sub>i−1</sub>|; cm/m = Ʃ|Δ|(cm)/L; m/km = Ʃ|Δ|(m)/L(km).</p>
+  <p class="muted" style="margin:.6rem 0 0;font-size:.78rem">Kelas internasional: &lt;2 Sangat Baik · &lt;3,5 Baik · &lt;5 Sedang · &lt;7,5 Buruk · ≥7,5 Sangat Buruk. Catatan: IRI absolut sebaiknya dikalibrasi K sekali terhadap acuan; bentuk profil &amp; lokasi sudah presisi, skala amplitudo bergantung suspensi kendaraan.</p>
+</div>
 
 <div class="foot">Dihasilkan JalanScan Pro · IRI dihitung dengan model quarter-car golden car (ASTM E1926) diskretisasi first-order hold.
 Verifikasi keaslian: cocokkan SHA-256 tiap berkas dengan manifest.json, lalu verifikasi manifest.sig (Ed25519) memakai kunci publik di manifest.</div>
