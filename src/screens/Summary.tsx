@@ -18,7 +18,8 @@ import { classifyIri, CONDITION_LABEL, type ConditionClass } from "@/lib/core/ir
 import type { Project, SessionMeta, Sample, PhotoMeta } from "@/lib/store/types";
 import type { BumpEvent } from "@/lib/core/bumps";
 import { ConditionChip, ConditionBar, StatTile, TopBar, Eyebrow, BumpChip } from "@/components/ui";
-import { MapCanvas, type MapPoint } from "@/components/MapCanvas";
+import { RouteMap } from "@/components/RouteMap";
+import type { MapPoint } from "@/components/MapCanvas";
 import type { Nav } from "./nav";
 
 const CONDITION_COLOR: Record<ConditionClass, string> = {
@@ -135,7 +136,7 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
         right={<ConditionChip condition={a.condition} />}
       />
       <div className="screen-scroll">
-        <div className="container stack" style={{ gap: "1rem" }}>
+        <div className="container stack fade-up" style={{ gap: "1rem" }}>
           <div>
             <Eyebrow>{project.roadName}</Eyebrow>
             <h1 style={{ fontSize: "1.3rem", margin: "0.2rem 0 0" }}>
@@ -169,11 +170,11 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
 
           {mapPoints.length > 0 && (
             <div className="card" style={{ overflow: "hidden" }}>
-              <div style={{ height: 220 }}>
-                <MapCanvas points={mapPoints} live={false} />
+              <div style={{ height: 240 }}>
+                <RouteMap points={mapPoints} live={false} interactive />
               </div>
               <div className="muted" style={{ fontSize: "0.72rem", padding: "0.5rem 0.7rem" }}>
-                Rute diwarnai per kondisi ruas 100 m.
+                Rute diwarnai per kondisi ruas 100 m. Geser & cubit untuk memperbesar.
               </div>
             </div>
           )}

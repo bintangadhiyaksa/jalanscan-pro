@@ -40,7 +40,7 @@ export function Login() {
 
   return (
     <div className="center-screen">
-      <div className="container" style={{ maxWidth: "26rem" }}>
+      <div className="container fade-up" style={{ maxWidth: "26rem" }}>
         <div style={{ textAlign: "center", marginBottom: "1.6rem" }}>
           <div className="plate" style={{ margin: "0 auto 1rem", display: "inline-flex" }}>
             JalanScan Pro

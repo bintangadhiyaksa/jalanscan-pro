@@ -33,7 +33,7 @@ export function Home({ nav }: { nav: Nav }) {
   return (
     <div className="screen">
       <div className="screen-scroll">
-        <div className="container">
+        <div className="container fade-up">
           <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.4rem" }}>
             <div>
               <div className="plate">JalanScan Pro</div>

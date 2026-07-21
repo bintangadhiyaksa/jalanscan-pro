@@ -20,7 +20,8 @@ import { classifyIri, CONDITION_LABEL, type ConditionClass } from "@/lib/core/ir
 import { fixQuality, formatStationing } from "@/lib/core/geo";
 import type { Project, Arah, SessionMeta, PhotoMeta } from "@/lib/store/types";
 import type { BumpEvent } from "@/lib/core/bumps";
-import { MapCanvas, type MapPoint } from "@/components/MapCanvas";
+import { RouteMap } from "@/components/RouteMap";
+import type { MapPoint } from "@/components/MapCanvas";
 import { LiveChart, type LiveChartHandle } from "@/components/LiveChart";
 import type { Nav } from "./nav";
 
@@ -29,6 +30,12 @@ const CONDITION_COLOR: Record<ConditionClass, string> = {
   sedang: "#e7ae43",
   rusak_ringan: "#e97f3f",
   rusak_berat: "#eb5b4c",
+};
+
+const BUMP_COLOR: Record<"ringan" | "sedang" | "berat", string> = {
+  ringan: "#e7ae43",
+  sedang: "#e97f3f",
+  berat: "#eb5b4c",
 };
 
 export function Recording({
@@ -244,20 +251,42 @@ export function Recording({
     <div className="screen" style={{ position: "relative", overflow: "hidden" }}>
       {/* Peta latar */}
       <div style={{ position: "absolute", inset: 0 }}>
-        <MapCanvas points={points} heading={t?.yaw ?? 0} live={phase === "recording"} />
+        <RouteMap points={points} heading={t?.yaw ?? 0} live={phase === "recording"} />
       </div>
+      {/* Scrim atas & bawah agar HUD terbaca di atas peta */}
+      <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: 120, pointerEvents: "none" }} className="scrim-top" />
+      <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: "62%", pointerEvents: "none" }} className="scrim-bottom" />
 
       {/* Kilatan guncangan */}
       {flash && (
         <div
+          className="fade-in"
           style={{
             position: "absolute",
             inset: 0,
             pointerEvents: "none",
-            boxShadow: `inset 0 0 0 4px ${CONDITION_COLOR[flash.severity === "berat" ? "rusak_berat" : flash.severity === "sedang" ? "rusak_ringan" : "sedang"]}`,
-            transition: "opacity 0.4s",
+            boxShadow: `inset 0 0 0 4px ${BUMP_COLOR[flash.severity]}, inset 0 0 60px -10px ${BUMP_COLOR[flash.severity]}`,
+            zIndex: 3,
           }}
         />
+      )}
+      {/* Lencana guncangan sekejap */}
+      {flash && (
+        <div
+          className="fade-in"
+          style={{
+            position: "absolute",
+            top: "calc(3.4rem + var(--safe-t))",
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 4,
+            pointerEvents: "none",
+          }}
+        >
+          <span className="chip glass" style={{ color: BUMP_COLOR[flash.severity], borderColor: BUMP_COLOR[flash.severity], fontSize: "0.7rem", padding: "0.3rem 0.6rem" }}>
+            Guncangan {flash.severity} · {flash.normalizedG.toFixed(2)}g
+          </span>
+        </div>
       )}
 
       {/* Bilah atas status */}
@@ -320,7 +349,7 @@ export function Recording({
 
         {/* Kecepatan + IRI besar */}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.6rem", marginBottom: "0.6rem" }}>
-          <div className="card" style={{ padding: "0.7rem 0.9rem", background: "color-mix(in srgb, var(--panel) 80%, transparent)", backdropFilter: "blur(8px)" }}>
+          <div className="card glass" style={{ padding: "0.7rem 0.9rem" }}>
             <div className="label">Kecepatan</div>
             <div className="mono" style={{ display: "flex", alignItems: "baseline", gap: 4 }}>
               <span style={{ fontSize: "2.4rem", fontWeight: 700, color: speedColor, lineHeight: 1 }}>
@@ -332,7 +361,7 @@ export function Recording({
               target {project?.speedPolicy.targetKmh}±{project?.speedPolicy.toleranceKmh}
             </div>
           </div>
-          <div className="card" style={{ padding: "0.7rem 0.9rem", background: "color-mix(in srgb, var(--panel) 80%, transparent)", backdropFilter: "blur(8px)" }}>
+          <div className="card glass" style={{ padding: "0.7rem 0.9rem" }}>
             <div className="label">IRI langsung</div>
             <div className="mono" style={{ display: "flex", alignItems: "baseline", gap: 4 }}>
               <span style={{ fontSize: "2.4rem", fontWeight: 700, lineHeight: 1, color: project && t ? colorForEiri(t.eIri) : "var(--ink)" }}>
@@ -347,7 +376,7 @@ export function Recording({
         </div>
 
         {/* Grafik gelombang */}
-        <div className="card" style={{ padding: "0.4rem 0.2rem 0.2rem", marginBottom: "0.6rem", background: "color-mix(in srgb, var(--panel) 80%, transparent)", backdropFilter: "blur(8px)" }}>
+        <div className="card glass" style={{ padding: "0.4rem 0.2rem 0.2rem", marginBottom: "0.6rem" }}>
           <LiveChart chartRef={chartRef} height={92} range={4} />
         </div>
 
@@ -395,10 +424,7 @@ export function Recording({
 
 function MiniStat({ label, value }: { label: string; value: string }) {
   return (
-    <div
-      className="card"
-      style={{ padding: "0.45rem 0.5rem", textAlign: "center", background: "color-mix(in srgb, var(--panel) 80%, transparent)", backdropFilter: "blur(8px)" }}
-    >
+    <div className="card glass" style={{ padding: "0.45rem 0.5rem", textAlign: "center" }}>
       <div className="label" style={{ fontSize: "0.58rem" }}>{label}</div>
       <div className="mono" style={{ fontSize: "0.95rem", fontWeight: 600, marginTop: 2 }}>{value}</div>
     </div>
