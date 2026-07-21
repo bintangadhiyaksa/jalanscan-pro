@@ -109,6 +109,18 @@ export function Settings({ nav }: { nav: Nav }) {
           <section className="stack" style={{ gap: "0.7rem" }}>
             <Eyebrow>Pemasangan & peta</Eyebrow>
 
+            <Toggle
+              label="Mode demo (simulasi)"
+              hint="MATIKAN untuk pemakaian nyata di HP. Nyalakan hanya untuk mencoba di komputer tanpa sensor."
+              checked={settings.demoMode}
+              onChange={(v) => updateSettings({ demoMode: v })}
+            />
+            {settings.demoMode && (
+              <div className="card card-pad" style={{ background: "var(--sedang-bg)", borderColor: "var(--sedang)", color: "var(--sedang)", fontSize: "0.82rem" }}>
+                ⚠ Mode demo aktif — data berasal dari simulasi, bukan sensor asli. Matikan sebelum survei sungguhan.
+              </div>
+            )}
+
             <div className="card card-pad" style={{ display: "flex", alignItems: "center", gap: "0.7rem" }}>
               <span className={`dot ${hasGoogleMaps() ? "ok" : "warn"}`} style={{ width: 11, height: 11 }} />
               <div style={{ flex: 1, fontSize: "0.85rem" }}>

@@ -5,7 +5,7 @@ import { useApp } from "@/state/AppContext";
 import { saveCalibration } from "@/lib/store/db";
 import { newId } from "@/lib/defaults";
 import { DEFAULT_EIRI_CALIBRATION } from "@/lib/core/iri";
-import { DeviceSensorSource, SimulatedSensorSource, hasRealMotionSensors, type SensorSource } from "@/lib/sensors/stream";
+import { DeviceSensorSource, SimulatedSensorSource, type SensorSource } from "@/lib/sensors/stream";
 import { Calibrator, type CalibProgress } from "@/lib/recording/calibrator";
 import type { StoredCalibration } from "@/lib/store/types";
 import { requestMotion } from "@/lib/sensors/permissions";
@@ -13,21 +13,27 @@ import { TopBar } from "@/components/ui";
 import type { Nav, View } from "./nav";
 
 export function Calibration({ nav, then }: { nav: Nav; then?: View }) {
-  const { vault, identity, setCalibration } = useApp();
+  const { vault, identity, settings, setCalibration } = useApp();
   const [started, setStarted] = useState(false);
   const [progress, setProgress] = useState<CalibProgress>({ phase: "diam", progress: 0, stillness: 0, hint: "" });
   const [simulated, setSimulated] = useState(false);
   const [done, setDone] = useState(false);
+  const [permError, setPermError] = useState<string | null>(null);
   const sourceRef = useRef<SensorSource | null>(null);
   const calibRef = useRef<Calibrator | null>(null);
+  const noDataTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    return () => sourceRef.current?.stop();
+    return () => {
+      sourceRef.current?.stop();
+      if (noDataTimer.current) clearTimeout(noDataTimer.current);
+    };
   }, []);
 
   const finish = async (cal: Awaited<ReturnType<Calibrator["feed"]>>) => {
     if (!cal || !vault || !identity) return;
     sourceRef.current?.stop();
+    if (noDataTimer.current) clearTimeout(noDataTimer.current);
     const stored: StoredCalibration = {
       ...cal,
       id: newId("cal"),
@@ -40,15 +46,35 @@ export function Calibration({ nav, then }: { nav: Nav; then?: View }) {
   };
 
   const start = async () => {
-    const real = hasRealMotionSensors();
-    if (real) await requestMotion();
+    // Sensor asli default; simulasi hanya bila Mode demo menyala.
+    const real = !settings?.demoMode;
+    if (real) {
+      const perm = await requestMotion();
+      if (perm === "ditolak") {
+        setPermError("Izin sensor gerak ditolak. Izinkan lewat gembok bilah alamat, atau nyalakan Mode demo di Setelan.");
+        return;
+      }
+    }
     const source: SensorSource = real
       ? new DeviceSensorSource()
       : new SimulatedSensorSource({ cruiseKmh: 4, bumpsPerKm: 0, targetIri: 1, mountPitchDeg: 22 });
     setSimulated(source.simulated);
     sourceRef.current = source;
+    if (real) {
+      noDataTimer.current = setTimeout(() => {
+        if (calibRef.current?.currentPhase === "diam" && progress.progress === 0) {
+          setPermError("Belum ada data sensor. Buka di HP, atau nyalakan Mode demo di Setelan untuk mencoba di komputer.");
+        }
+      }, 4500);
+    }
 
-    const calib = new Calibrator((p) => setProgress(p));
+    const calib = new Calibrator((p) => {
+      if (noDataTimer.current) {
+        clearTimeout(noDataTimer.current); // data mengalir → batalkan peringatan
+        noDataTimer.current = null;
+      }
+      setProgress(p);
+    });
     calibRef.current = calib;
 
     source.onMotion((m) => {
@@ -91,9 +117,14 @@ export function Calibration({ nav, then }: { nav: Nav; then?: View }) {
               <button className="btn btn-primary btn-block btn-lg" onClick={start}>
                 Mulai kalibrasi
               </button>
-              {!hasRealMotionSensors() && (
+              {permError && (
+                <div className="card card-pad" style={{ marginTop: "1rem", background: "var(--berat-bg)", borderColor: "var(--berat)", color: "var(--berat)", fontSize: "0.85rem", textAlign: "left" }}>
+                  {permError}
+                </div>
+              )}
+              {settings?.demoMode && (
                 <p className="muted" style={{ fontSize: "0.78rem", marginTop: "1rem" }}>
-                  Perangkat ini tanpa sensor gerak — kalibrasi memakai data simulasi untuk peragaan.
+                  Mode demo aktif — kalibrasi memakai data simulasi. Matikan di Setelan untuk pakai sensor asli.
                 </p>
               )}
             </>

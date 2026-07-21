@@ -1,36 +1,71 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# JalanScan Pro
 
-## Getting Started
+Profilometer jalan berbasis ponsel. Ponsel dipasang di kaca depan mobil,
+akselerometer + GPS membaca ketidakrataan jalan, lalu aplikasi menghitung
+**IRI (International Roughness Index)** beserta foto anomali dan laporan lengkap.
 
-First, run the development server:
+## Pakai beneran (bukan demo)
+
+Aplikasi memakai **sensor asli secara default**. "Mode demo" (simulasi) MATI
+kecuali kamu nyalakan sendiri di **Setelan** — hanya untuk mencoba di komputer
+yang tak punya sensor.
+
+Syarat sensor gerak & kamera di iOS/Android: aplikasi **harus lewat HTTPS**.
+Di `http://localhost` sensor gerak iPhone akan ditolak.
+
+### Sebar ke Vercel (disarankan)
+
+1. Buat repo Git dan push proyek ini.
+2. Buka [vercel.com](https://vercel.com) → **New Project** → impor repo → **Deploy**.
+   (Next.js terdeteksi otomatis; tak perlu setelan khusus.)
+3. Buka alamat `https://<proyek>.vercel.app` di HP.
+4. iPhone (Safari): **Bagikan → Tambahkan ke Layar Utama**. Buka dari ikon,
+   lalu izinkan **Lokasi, Gerak, dan Kamera** saat diminta.
+
+### Uji cepat di WiFi yang sama (tanpa sebar)
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm run dev        # jalankan server
+npm run tunnel     # di terminal lain → dapat alamat https://xxx.loca.lt
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Buka alamat `loca.lt` itu di HP. (Tunnel mengekspos server lokalmu ke internet
+selama berjalan — matikan bila selesai.)
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Google Maps (opsional)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Tanpa kunci, peta memakai MapLibre gratis. Untuk memakai Google Maps:
 
-## Learn More
+```bash
+cp .env.local.example .env.local
+# isi NEXT_PUBLIC_GOOGLE_MAPS_KEY=... lalu jalankan/-build ulang
+```
 
-To learn more about Next.js, take a look at the following resources:
+Kunci dari [Google Cloud Console](https://console.cloud.google.com) → aktifkan
+**Maps JavaScript API** + penagihan, lalu batasi kunci ke domain aplikasimu.
+Di Vercel, set variabel lingkungan yang sama di **Project Settings → Environment Variables**.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Perintah
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| Perintah | Fungsi |
+|---|---|
+| `npm run dev` | Server pengembangan (http://localhost:3000) |
+| `npm run dev:https` | Server dengan HTTPS lokal (sensor iOS di WiFi sama) |
+| `npm run tunnel` | Alamat HTTPS publik sementara untuk uji HP |
+| `npm run build` / `npm start` | Build & jalankan produksi |
+| `npm test` | Uji inti pengukuran (Vitest) |
+| `npm run icons` | Bangun ulang ikon PNG dari SVG |
 
-## Deploy on Vercel
+## Cara kerja singkat
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+1. **Masuk** (nama + kata sandi; data terenkripsi AES-256 di perangkat).
+2. **Kalibrasi** — memulihkan sudut pemasangan ponsel dari gravitasi.
+3. **Rekam** — HUD menampilkan kecepatan, IRI langsung, dan **tinggi profil jalan
+   dalam mm/cm**; peta menampilkan rute berwarna per kondisi; foto anomali diambil
+   otomatis (mundur ~0,6 dtk agar lubang masih di bingkai) dan foto tiap kilometer.
+4. **Ringkasan & ekspor** — ZIP berisi CSV, GeoJSON, laporan HTML, foto, dan
+   **manifest bertanda tangan Ed25519** (bukti data tak diubah).
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Angka **cIRI** (pascaproses quarter-car golden car) adalah angka laporan; **eIRI**
+langsung di layar adalah estimasi cepat. Data mentah lengkap tersimpan sehingga
+hasil dapat dihitung ulang dan diaudit.

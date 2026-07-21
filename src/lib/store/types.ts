@@ -135,6 +135,12 @@ export interface AppSettings {
   photoIntervalM: number;
   /** Nyalakan peringatan getar/nada saat kecepatan menyimpang. */
   hapticWarnings: boolean;
+  /**
+   * Mode demo: pakai simulasi berkendara alih-alih sensor asli. MATI secara
+   * baku — untuk pemakaian nyata di HP harus mati. Berguna hanya untuk mencoba
+   * aplikasi di komputer tanpa sensor.
+   */
+  demoMode: boolean;
   theme: "auto" | "dark" | "light";
   /** Nama perusahaan untuk kop laporan. */
   companyName?: string;

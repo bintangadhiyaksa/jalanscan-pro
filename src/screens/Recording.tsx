@@ -7,7 +7,6 @@ import { newId } from "@/lib/defaults";
 import {
   DeviceSensorSource,
   SimulatedSensorSource,
-  hasRealMotionSensors,
   type SensorSource,
 } from "@/lib/sensors/stream";
 import { requestMotion } from "@/lib/sensors/permissions";
@@ -56,7 +55,7 @@ export function Recording({
   const [points, setPoints] = useState<MapPoint[]>([]);
   const [flash, setFlash] = useState<BumpEvent | null>(null);
   const [battery, setBattery] = useState<number | null>(null);
-  const [showThresholds, setShowThresholds] = useState(false);
+  const [sensorError, setSensorError] = useState<string | null>(null);
 
   const sourceRef = useRef<SensorSource | null>(null);
   const cameraRef = useRef<CameraController | null>(null);
@@ -66,6 +65,8 @@ export function Recording({
   const photosRef = useRef<PhotoCapture[]>([]);
   const bumpsRef = useRef<BumpEvent[]>([]);
   const lastWarnRef = useRef(0);
+  const noDataTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
 
   useEffect(() => {
     if (vault) getProject(vault, projectId).then((p) => p && setProject(p));
@@ -84,8 +85,34 @@ export function Recording({
       recorderRef.current?.stop();
       sourceRef.current?.stop();
       cameraRef.current?.stop();
+      if (noDataTimer.current) clearTimeout(noDataTimer.current);
+      wakeLockRef.current?.release().catch(() => {});
+      wakeLockRef.current = null;
     };
   }, []);
+
+  // Jaga layar tetap menyala selama merekam (penting saat menyetir).
+  const acquireWakeLock = useCallback(async () => {
+    try {
+      const wl = navigator as Navigator & {
+        wakeLock?: { request: (t: "screen") => Promise<WakeLockSentinel> };
+      };
+      if (wl.wakeLock) wakeLockRef.current = await wl.wakeLock.request("screen");
+    } catch {
+      /* wake lock tak tersedia — tak fatal */
+    }
+  }, []);
+
+  // Wake lock lepas saat tab tersembunyi; ambil lagi saat kembali terlihat.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && phase === "recording" && !wakeLockRef.current) {
+        void acquireWakeLock();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [phase, acquireWakeLock]);
 
   const colorForEiri = useCallback(
     (eiri: number): string => {
@@ -98,10 +125,19 @@ export function Recording({
 
   const start = async () => {
     if (!project || !calibration || !settings) return;
-    const real = hasRealMotionSensors();
-    if (real) await requestMotion();
+    // Sensor ASLI adalah default. Simulasi hanya bila Mode demo dinyalakan.
+    const demo = settings.demoMode;
+    const real = !demo;
 
-    const sampleHz = real ? 60 : 60;
+    if (real) {
+      const perm = await requestMotion();
+      if (perm === "ditolak") {
+        setSensorError("Izin sensor gerak ditolak. Buka lagi lewat ikon gembok di bilah alamat, atau nyalakan Mode demo di Setelan.");
+        return;
+      }
+    }
+
+    const sampleHz = 60;
     const bufferSeconds = planShot(project.speedPolicy.targetKmh, DEFAULT_MOUNT).bufferLength;
 
     const source: SensorSource = real
@@ -113,7 +149,7 @@ export function Recording({
         });
     sourceRef.current = source;
 
-    // Kamera: nyata bila ada; jika tidak, kamera simulasi berlabel.
+    // Kamera: asli bila mode nyata; simulasi berlabel hanya di mode demo.
     let camera: CameraController | null = null;
     try {
       camera = real
@@ -123,9 +159,20 @@ export function Recording({
             speedKmh: teleRef.current?.speedKmh ?? 0,
           }));
     } catch {
-      camera = null; // kamera ditolak — data tetap terekam tanpa foto
+      camera = null; // kamera ditolak/absen — data tetap terekam tanpa foto
     }
     cameraRef.current = camera;
+
+    // Pengawas data: bila mode nyata tapi tak ada sampel dalam 4 detik
+    // (mis. dibuka di komputer tanpa sensor), beri petunjuk.
+    if (real) {
+      if (noDataTimer.current) clearTimeout(noDataTimer.current);
+      noDataTimer.current = setTimeout(() => {
+        if (!teleRef.current) {
+          setSensorError("Belum ada data sensor gerak. Buka aplikasi ini di HP, atau nyalakan Mode demo di Setelan untuk mencoba di komputer.");
+        }
+      }, 4000);
+    }
 
     const recorder = new Recorder(
       source,
@@ -140,6 +187,10 @@ export function Recording({
       },
       {
         onTelemetry: (t) => {
+          if (!teleRef.current && noDataTimer.current) {
+            clearTimeout(noDataTimer.current); // data sensor mengalir → batalkan peringatan
+            noDataTimer.current = null;
+          }
           teleRef.current = t;
           setTele(t);
           chartRef.current?.push(t.profileMm);
@@ -169,12 +220,16 @@ export function Recording({
     );
     recorderRef.current = recorder;
     await recorder.start();
+    void acquireWakeLock();
     setPhase("recording");
   };
 
   const stop = async () => {
     if (!recorderRef.current || !vault || !identity || !project) return;
     setPhase("saving");
+    if (noDataTimer.current) clearTimeout(noDataTimer.current);
+    wakeLockRef.current?.release().catch(() => {});
+    wakeLockRef.current = null;
     const { samples, track } = recorderRef.current.stop();
     sourceRef.current?.stop();
     cameraRef.current?.stop();
@@ -253,6 +308,24 @@ export function Recording({
       <div style={{ position: "absolute", inset: 0 }}>
         <RouteMap points={points} heading={t?.yaw ?? 0} live={phase === "recording"} />
       </div>
+
+      {/* Peringatan sensor (izin ditolak / tak ada data) */}
+      {sensorError && (
+        <div
+          className="fade-in"
+          style={{ position: "absolute", inset: 0, zIndex: 20, display: "grid", placeItems: "center", padding: "1.2rem", background: "color-mix(in srgb, var(--ground) 75%, transparent)", backdropFilter: "blur(4px)" }}
+        >
+          <div className="card card-pad glass" style={{ maxWidth: "22rem", textAlign: "center" }}>
+            <div style={{ fontSize: "1.6rem", marginBottom: 8 }}>📡</div>
+            <div style={{ fontWeight: 600, marginBottom: 6 }}>Sensor belum siap</div>
+            <p className="muted" style={{ fontSize: "0.87rem", margin: "0 0 1rem" }}>{sensorError}</p>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button className="btn btn-block" onClick={() => setSensorError(null)}>Tutup</button>
+              <button className="btn btn-primary btn-block" onClick={() => nav.push({ name: "settings" })}>Buka Setelan</button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Scrim atas & bawah agar HUD terbaca di atas peta */}
       <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: 120, pointerEvents: "none" }} className="scrim-top" />
       <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: "62%", pointerEvents: "none" }} className="scrim-bottom" />

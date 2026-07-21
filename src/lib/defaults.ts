@@ -17,6 +17,7 @@ export function defaultSettings(operatorKey: string): AppSettings {
     saveVideo: false,
     photoIntervalM: 1000,
     hapticWarnings: true,
+    demoMode: false,
     theme: "auto",
   };
 }
