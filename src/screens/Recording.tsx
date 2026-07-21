@@ -185,6 +185,7 @@ export function Recording({
         speedPolicy: project.speedPolicy,
         bumpThresholds: project.bumpThresholds,
         eiri: calibration.eiri,
+        iriCoefficient: project.iriCoefficient ?? 1,
         mount,
         photoIntervalM: settings.photoIntervalM,
         photoOnAnomaly: settings.photoOnAnomaly,
@@ -485,7 +486,7 @@ export function Recording({
             </div>
           </div>
           <div className="card glass" style={{ padding: "0.7rem 0.9rem" }}>
-            <div className="label">IRI langsung</div>
+            <div className="label">IRI live (quarter-car)</div>
             <div className="mono" style={{ display: "flex", alignItems: "baseline", gap: 4 }}>
               <span style={{ fontSize: "2.4rem", fontWeight: 700, lineHeight: 1, color: project && t ? colorForEiri(t.eIri) : "var(--ink)" }}>
                 {(t?.eIri ?? 0).toFixed(1)}
@@ -493,7 +494,7 @@ export function Recording({
               <span className="muted" style={{ fontSize: "0.8rem" }}>m/km</span>
             </div>
             <div className="muted mono" style={{ fontSize: "0.72rem" }}>
-              {t && project ? CONDITION_LABEL[classifyIri(t.eIri, project.thresholds)] : "eIRI (estimasi)"}
+              {t && project ? CONDITION_LABEL[classifyIri(t.eIri, project.thresholds)] : "metode = laporan"}
             </div>
           </div>
         </div>

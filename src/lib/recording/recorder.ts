@@ -24,9 +24,9 @@ import { StreamingFilter, designBandpass } from "@/lib/core/filters";
 import { StreamingElevation, RollingAmplitude } from "@/lib/core/elevation";
 import { BumpDetector, type BumpEvent, type BumpThresholds, type BumpSeverity } from "@/lib/core/bumps";
 import {
-  estimateIri,
+  StreamingQuarterCar,
+  IRI_SAMPLE_SPACING,
   type EIriCalibration,
-  DEFAULT_EIRI_CALIBRATION,
 } from "@/lib/core/iri";
 import {
   SpeedGovernor,
@@ -112,6 +112,8 @@ export interface RecorderConfig {
   speedPolicy: SpeedPolicy;
   bumpThresholds: BumpThresholds;
   eiri?: EIriCalibration;
+  /** Koefisien kalibrasi K (IRI live dilaporkan = model × K), agar konsisten laporan. */
+  iriCoefficient?: number;
   mount?: MountGeometry;
   photoIntervalM: number;
   /** Ambil foto otomatis saat anomali terdeteksi. Baku true. */
@@ -136,6 +138,7 @@ export class Recorder {
   private bandpass: StreamingFilter;
   private elevation: StreamingElevation;
   private amplitude: RollingAmplitude;
+  private qcLive = new StreamingQuarterCar(120);
   private detector: BumpDetector;
   private governor: SpeedGovernor;
   private track: TrackAccumulator = createTrack();
@@ -153,6 +156,8 @@ export class Recorder {
   private rmsSquares: number[] = [];
   private rmsMax = 0;
   private eIri = 0;
+  private liveIri = 0;
+  private lastGridDist = NaN;
   private profileMm = 0;
   private profilePeakMm = 0;
   private lastVerdict: SpeedVerdict | null = null;
@@ -299,17 +304,27 @@ export class Recorder {
     // 3. Odometer antar-fix: teruskan jarak dari kecepatan terakhir.
     this.distanceM += (this.speedKmh / 3.6) * m.dt;
 
+    // IRI live via quarter-car streaming: suapkan profil tiap 0,25 m (grid IRI),
+    // memakai METODE YANG SAMA dengan cIRI pascaproses agar angka konsisten.
+    if (Number.isNaN(this.lastGridDist)) this.lastGridDist = this.distanceM;
+    let guard = 0;
+    while (this.distanceM - this.lastGridDist >= IRI_SAMPLE_SPACING && guard++ < 64) {
+      this.lastGridDist += IRI_SAMPLE_SPACING;
+      this.liveIri = this.qcLive.push(el.mm / 1000);
+    }
+
     // 4. Tata kelola kecepatan menandai sampel sah/tak sah.
     const verdict = this.governor.evaluate(this.speedKmh, m.t);
     this.lastVerdict = verdict;
 
-    // 5. RMS bergulir dari percepatan ter-bandpass untuk eIRI langsung.
+    // 5. RMS bergulir dari percepatan ter-bandpass (dipertahankan untuk field
+    //    rmsG di telemetri; IRI live kini dari quarter-car streaming di bawah).
     const filtered = this.bandpass.push(vehicle.z);
     const g = filtered / GRAVITY;
     this.pushRms(g * g);
     if (verdict.valid) {
-      const rms = Math.sqrt(this.rmsMean());
-      this.eIri = estimateIri(rms, this.speedKmh, this.cfg.eiri ?? DEFAULT_EIRI_CALIBRATION);
+      // IRI live = quarter-car streaming × koefisien K (sama seperti laporan).
+      this.eIri = this.liveIri * (this.cfg.iriCoefficient ?? 1);
     }
 
     // 6. Deteksi guncangan (menyaring sendiri; feed sumbu tegak apa adanya).

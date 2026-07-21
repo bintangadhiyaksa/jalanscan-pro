@@ -38,11 +38,17 @@ export function SessionSetup({ nav, projectId }: { nav: Nav; projectId: string }
     o && d ? (a === "A" ? `${o} → ${d}` : `${d} → ${o}`) : `Jalur ${a}`;
   const comboLabel = (c: { arah: Arah; lajur: string }) => `${dirLabel(c.arah)} · ${c.lajur}`;
 
-  const startRecording = () => {
-    if (!calibration) {
-      nav.push({ name: "calibration", then: { name: "setup", projectId } });
-      return;
-    }
+  // Kalibrasi TEPAT sebelum rekam (izin dulu agar tak ada dialog setelah kalibrasi
+  // yang bisa menggeser ponsel), lalu langsung ke perekaman — tanpa mengetik di
+  // antaranya. Urutan: izin → kalibrasi → rekam.
+  const calibrateAndRecord = () => {
+    nav.push({
+      name: "permissions",
+      then: { name: "calibration", then: { name: "recording", projectId, arah, lajur } },
+    });
+  };
+  // Lewati kalibrasi ulang bila sudah ada (posisi ponsel diyakini sama).
+  const recordUsingLast = () => {
     nav.push({ name: "permissions", then: { name: "recording", projectId, arah, lajur } });
   };
 
@@ -122,13 +128,19 @@ export function SessionSetup({ nav, projectId }: { nav: Nav; projectId: string }
           >
             <span className={`dot ${calibration ? "ok" : "warn"}`} style={{ width: 11, height: 11 }} />
             <div style={{ flex: 1, fontSize: "0.85rem" }}>
-              {calibration ? "Terkalibrasi — siap." : "Belum terkalibrasi. Akan diminta sebelum rekam."}
+              Kalibrasi otomatis tepat sebelum rekam — pasang ponsel dulu, baru tekan tombol di bawah.
+              Jangan geser ponsel setelah kalibrasi.
             </div>
           </div>
 
-          <button className="btn btn-primary btn-block btn-lg" onClick={startRecording}>
-            {calibration ? `Rekam ${dirLabel(arah)} · lajur ${lajur}` : "Kalibrasi lalu rekam"}
+          <button className="btn btn-primary btn-block btn-lg" onClick={calibrateAndRecord}>
+            Kalibrasi &amp; rekam · {dirLabel(arah)} · lajur {lajur}
           </button>
+          {calibration && (
+            <button className="btn btn-block" onClick={recordUsingLast}>
+              Langsung rekam (pakai kalibrasi terakhir)
+            </button>
+          )}
         </div>
       </div>
     </div>

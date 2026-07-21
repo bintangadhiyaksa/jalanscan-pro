@@ -183,6 +183,66 @@ export function quarterCar(
   return { iri, rectifiedSlope, lengthM };
 }
 
+/**
+ * Quarter-car "golden car" versi streaming.
+ *
+ * Memakan sampel profil satu per satu pada jarak IRI_SAMPLE_SPACING, menjaga
+ * keadaan suspensi, dan melaporkan IRI bergulir atas jendela jarak terakhir.
+ * Tujuannya: angka IRI yang tampil SAAT merekam memakai metode yang SAMA dengan
+ * cIRI pascaproses (bukan taksiran RMS berskala lain), sehingga nilai live dan
+ * hasil akhir konsisten — tidak lagi "live 8 tapi hasil 2".
+ */
+export class StreamingQuarterCar {
+  private readonly ad: Mat;
+  private readonly bd0: number[];
+  private readonly bd1: number[];
+  private readonly dt: number;
+  private readonly spacing: number;
+  private readonly windowSamples: number;
+  private x: number[] | null = null;
+  private prev = 0;
+  private readonly buf: number[] = [];
+  private sum = 0;
+
+  constructor(windowM = 100, spacingM: number = IRI_SAMPLE_SPACING) {
+    this.spacing = spacingM;
+    this.dt = spacingM / IRI_SIM_SPEED;
+    const { a, b } = goldenCarMatrices();
+    const d = discretizeFOH(a, b, this.dt);
+    this.ad = d.ad;
+    this.bd0 = d.bd0;
+    this.bd1 = d.bd1;
+    this.windowSamples = Math.max(4, Math.round(windowM / spacingM));
+  }
+
+  /**
+   * Memasukkan satu sampel profil dan mengembalikan IRI bergulir terkini (m/km).
+   * @param profileM elevasi profil (meter) pada gridpoint berikutnya (0,25 m).
+   */
+  push(profileM: number): number {
+    if (this.x === null) {
+      this.x = [profileM, 0, profileM, 0];
+      this.prev = profileM;
+      return 0;
+    }
+    this.x = applyStateFOH(this.ad, this.x, this.bd0, this.bd1, this.prev, profileM);
+    this.prev = profileM;
+    const rs = Math.abs(this.x[1] - this.x[3]) * this.dt;
+    this.buf.push(rs);
+    this.sum += rs;
+    if (this.buf.length > this.windowSamples) this.sum -= this.buf.shift()!;
+    const lengthKm = (this.buf.length * this.spacing) / 1000;
+    return lengthKm > 0 ? this.sum / lengthKm : 0;
+  }
+
+  reset(): void {
+    this.x = null;
+    this.prev = 0;
+    this.buf.length = 0;
+    this.sum = 0;
+  }
+}
+
 export interface SegmentIri {
   startM: number;
   endM: number;

@@ -12,6 +12,7 @@ import {
   reconstructProfile,
   segmentIri,
   weightedIri,
+  StreamingQuarterCar,
 } from "../iri";
 import { discretizeFOH, applyStateFOH } from "../matrix";
 
@@ -132,6 +133,43 @@ describe("simulasi quarter-car", () => {
   it("menangani profil terlalu pendek tanpa melempar galat", () => {
     expect(quarterCar([]).iri).toBe(0);
     expect(quarterCar([0.01]).iri).toBe(0);
+  });
+});
+
+describe("quarter-car streaming (IRI live)", () => {
+  it("konvergen ke nilai batch pada profil yang sama", () => {
+    const profil = syntheticProfile(600, 0.007);
+    const batch = quarterCar(profil).iri;
+    // Jendela mencakup seluruh panjang agar sebanding dengan batch.
+    const qc = new StreamingQuarterCar(1000);
+    let live = 0;
+    for (const p of profil) live = qc.push(p);
+    // Metode sama; hanya beda tebakan keadaan awal → toleransi longgar.
+    expect(live).toBeGreaterThan(batch * 0.75);
+    expect(live).toBeLessThan(batch * 1.25);
+  });
+
+  it("jalan mulus mendekati nol", () => {
+    const qc = new StreamingQuarterCar(200);
+    let live = 0;
+    for (let i = 0; i < 800; i++) live = qc.push(0);
+    expect(live).toBeCloseTo(0, 6);
+  });
+
+  it("jalan lebih kasar memberi IRI lebih tinggi", () => {
+    const halus = new StreamingQuarterCar(1000);
+    const kasar = new StreamingQuarterCar(1000);
+    let ih = 0, ik = 0;
+    for (const p of syntheticProfile(500, 0.004)) ih = halus.push(p);
+    for (const p of syntheticProfile(500, 0.012)) ik = kasar.push(p);
+    expect(ik).toBeGreaterThan(ih);
+  });
+
+  it("reset mengosongkan keadaan", () => {
+    const qc = new StreamingQuarterCar(100);
+    for (const p of syntheticProfile(200, 0.01)) qc.push(p);
+    qc.reset();
+    expect(qc.push(0)).toBe(0);
   });
 });
 
