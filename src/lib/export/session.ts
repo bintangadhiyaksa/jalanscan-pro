@@ -1,19 +1,30 @@
 /**
  * Pembangun berkas ekspor.
  *
- * Setiap sesi menjadi satu folder di dalam ZIP, dinamai jalur–lajur–tanggal
- * seperti diminta, berisi data mentah dan turunannya dalam bentuk yang bisa
- * dibuka Excel (CSV), dipetakan (GeoJSON), dan dibaca manusia (HTML). Sebuah
- * manifest mencatat sidik SHA-256 tiap berkas lalu ditandatangani Ed25519,
- * sehingga penerima dapat membuktikan tidak ada satu byte pun yang berubah
- * setelah data meninggalkan perangkat.
+ * Tiap sesi menjadi satu folder dalam ZIP, dinamai jalur–lajur–tanggal, berisi:
+ *   laporan.html   — laporan profesional lengkap (grafik + peta + foto), cetak ke PDF
+ *   laporan.xlsx   — Excel berformat (Ringkasan, Seksi, Anomali, Sampel)
+ *   *.csv          — data mentah & turunannya
+ *   rute.geojson   — rute berwarna per kondisi
+ *   foto/lubang/   — foto anomali (lubang)
+ *   foto/kilometer/— foto rutin per kilometer
+ *   manifest.json + .sig — sidik SHA-256 tiap berkas, ditandatangani Ed25519
  */
 
 import { ZipWriter } from "./zip";
+import { buildXlsx, type Cell, type CellStyle, type Sheet } from "./xlsx";
 import { sha256Hex, generateSigningKeys, signBytes } from "@/lib/store/crypto";
 import { formatStationing, toGeoJsonRoute, type TrackPoint } from "@/lib/core/geo";
-import { CONDITION_LABEL, type SegmentIri } from "@/lib/core/iri";
+import { CONDITION_LABEL, type ConditionClass } from "@/lib/core/iri";
 import { BUMP_LABEL, type BumpEvent } from "@/lib/core/bumps";
+import {
+  deviationGraphSvg,
+  iriBarsSvg,
+  miniProfileSvg,
+  routeSchematicSvg,
+  CONDITION_HEX,
+  LIGHT_THEME,
+} from "@/lib/report/charts";
 import type { Vault } from "@/lib/store/crypto";
 import type { Project, SessionMeta, Sample, PhotoMeta } from "@/lib/store/types";
 import type { SessionAnalysis } from "@/lib/recording/analysis";
@@ -27,6 +38,14 @@ export interface SessionBundle {
   analysis: SessionAnalysis;
   track: TrackPoint[];
 }
+
+const COND_ORDER: ConditionClass[] = ["baik", "sedang", "rusak_ringan", "rusak_berat"];
+const COND_STYLE: Record<ConditionClass, CellStyle> = {
+  baik: "baik",
+  sedang: "sedang",
+  rusak_ringan: "rusak_ringan",
+  rusak_berat: "rusak_berat",
+};
 
 function iso(t: number): string {
   return new Date(t).toISOString();
@@ -44,57 +63,35 @@ function csv(rows: unknown[][]): string {
   return rows.map((r) => r.map(csvCell).join(";")).join("\r\n") + "\r\n";
 }
 
-/** Nama folder satu sesi, mis. "Jalur A - Lajur 1 - 2026-07-21". */
 export function sessionFolderName(meta: SessionMeta): string {
   return `Jalur ${meta.arah} - Lajur ${meta.lajur} - ${dateStamp(meta.startedAt)}`;
 }
 
+/* --------------------------------- CSV ---------------------------------- */
+
 function samplesCsv(samples: Sample[], staOffset: number): string {
-  const header = [
-    "waktu_iso",
-    "waktu_ms",
-    "jarak_m",
-    "sta",
-    "kecepatan_kmj",
-    "az_ms2",
-    "roll_deg",
-    "pitch_deg",
-    "yaw_deg",
-    "lat",
-    "lon",
-    "sah",
+  const rows: unknown[][] = [
+    ["waktu_iso", "waktu_ms", "jarak_m", "sta", "kecepatan_kmj", "az_ms2", "roll_deg", "pitch_deg", "yaw_deg", "lat", "lon", "sah"],
   ];
-  const rows: unknown[][] = [header];
   for (const s of samples) {
     rows.push([
-      iso(s.t),
-      s.t,
-      s.distanceM.toFixed(3),
-      formatStationing(s.distanceM + staOffset),
-      s.speedKmh.toFixed(2),
-      s.az.toFixed(4),
-      s.roll.toFixed(2),
-      s.pitch.toFixed(2),
-      s.yaw.toFixed(2),
-      s.lat?.toFixed(6) ?? "",
-      s.lon?.toFixed(6) ?? "",
-      s.valid ? "1" : "0",
+      iso(s.t), s.t, s.distanceM.toFixed(3), formatStationing(s.distanceM + staOffset),
+      s.speedKmh.toFixed(2), s.az.toFixed(4), s.roll.toFixed(2), s.pitch.toFixed(2), s.yaw.toFixed(2),
+      s.lat?.toFixed(6) ?? "", s.lon?.toFixed(6) ?? "", s.valid ? "1" : "0",
     ]);
   }
   return csv(rows);
 }
 
-function segmentsCsv(segments: SegmentIri[], staOffset: number): string {
+function sectionsCsv(a: SessionAnalysis, staOffset: number): string {
   const rows: unknown[][] = [
-    ["sta_awal", "sta_akhir", "panjang_m", "iri_m_per_km", "kondisi"],
+    ["sta_awal", "sta_akhir", "panjang_m", "iri_m_per_km", "kondisi", "sum_abs_dev_mm", "peak_mm", "kecepatan_kmj"],
   ];
-  for (const s of segments) {
+  for (const s of a.sections) {
     rows.push([
-      formatStationing(s.startM + staOffset),
-      formatStationing(s.endM + staOffset),
-      (s.endM - s.startM).toFixed(1),
-      s.iri.toFixed(2),
-      CONDITION_LABEL[s.condition],
+      formatStationing(s.startM + staOffset), formatStationing(s.endM + staOffset),
+      (s.endM - s.startM).toFixed(1), s.iri.toFixed(2), CONDITION_LABEL[s.condition],
+      s.sumAbsDevMm.toFixed(1), s.peakDevMm.toFixed(1), s.meanSpeedKmh.toFixed(1),
     ]);
   }
   return csv(rows);
@@ -106,50 +103,39 @@ function bumpsCsv(bumps: BumpEvent[], staOffset: number): string {
   ];
   for (const b of bumps) {
     rows.push([
-      b.id,
-      iso(b.timestamp),
-      formatStationing(b.distanceM + staOffset),
-      b.distanceM.toFixed(1),
-      BUMP_LABEL[b.severity],
-      b.peakG.toFixed(3),
-      b.normalizedG.toFixed(3),
-      b.speedKmh.toFixed(1),
-      b.latitude?.toFixed(6) ?? "",
-      b.longitude?.toFixed(6) ?? "",
+      b.id, iso(b.timestamp), formatStationing(b.distanceM + staOffset), b.distanceM.toFixed(1),
+      BUMP_LABEL[b.severity], b.peakG.toFixed(3), b.normalizedG.toFixed(3), b.speedKmh.toFixed(1),
+      b.latitude?.toFixed(6) ?? "", b.longitude?.toFixed(6) ?? "",
     ]);
   }
   return csv(rows);
 }
+
+/* --------------------------------- JSON --------------------------------- */
 
 function summaryJson(project: Project, b: SessionBundle): string {
   const a = b.analysis;
   return JSON.stringify(
     {
       proyek: { nama: project.name, ruas: project.roadName, staOffsetM: project.staOffsetM },
-      sesi: {
-        id: b.meta.id,
-        jalur: b.meta.arah,
-        lajur: b.meta.lajur,
-        mulai: iso(b.meta.startedAt),
-        selesai: b.meta.endedAt ? iso(b.meta.endedAt) : null,
-      },
+      sesi: { id: b.meta.id, jalur: b.meta.arah, lajur: b.meta.lajur, mulai: iso(b.meta.startedAt), selesai: b.meta.endedAt ? iso(b.meta.endedAt) : null },
+      metode: { model: "quarter-car golden car (first-order hold)", koefisien_K: a.coefficient },
       hasil: {
         iri_m_per_km: Number(a.iri.toFixed(2)),
+        iri_mentah_m_per_km: Number(a.iriRaw.toFixed(2)),
         kondisi: CONDITION_LABEL[a.condition],
         panjang_m: Number(a.lengthM.toFixed(1)),
         total_km: Number(a.totalKm.toFixed(3)),
         kecepatan_rata_kmj: Number(a.meanSpeedKmh.toFixed(1)),
         persen_data_sah: Number(a.validPercent.toFixed(1)),
         jumlah_guncangan: b.bumps.length,
-        guncangan_per_km:
-          a.lengthM > 0 ? Number(((b.bumps.length / a.lengthM) * 1000).toFixed(2)) : 0,
-        jumlah_foto: b.photos.length,
+        guncangan_per_km: a.lengthM > 0 ? Number(((b.bumps.length / a.lengthM) * 1000).toFixed(2)) : 0,
+        jumlah_foto_lubang: b.photos.filter((p) => p.kind === "anomali").length,
+        jumlah_foto_kilometer: b.photos.filter((p) => p.kind === "kilometer").length,
       },
-      sebaran_kondisi: Object.fromEntries(
-        Object.entries(a.breakdown).map(([k, v]) => [
-          k,
-          { panjang_m: Number(v.lengthM.toFixed(1)), persen: Number(v.percent.toFixed(1)) },
-        ]),
+      gps: { awal: a.gpsStart, akhir: a.gpsEnd },
+      distribusi_kondisi_persen_seksi: Object.fromEntries(
+        COND_ORDER.map((k) => [k, Number(a.distribution[k].percent.toFixed(1))]),
       ),
       ambang: project.thresholds,
     },
@@ -158,49 +144,248 @@ function summaryJson(project: Project, b: SessionBundle): string {
   );
 }
 
-function reportHtml(project: Project, b: SessionBundle): string {
+/* --------------------------------- XLSX --------------------------------- */
+
+function buildWorkbook(project: Project, b: SessionBundle): Blob {
   const a = b.analysis;
-  const rows = a.segments
-    .map(
-      (s) =>
-        `<tr><td>${formatStationing(s.startM + project.staOffsetM)}</td><td>${formatStationing(
-          s.endM + project.staOffsetM,
-        )}</td><td class="n">${s.iri.toFixed(2)}</td><td>${CONDITION_LABEL[s.condition]}</td></tr>`,
-    )
-    .join("");
-  return `<!doctype html><html lang="id"><head><meta charset="utf-8">
-<title>Laporan ${project.roadName} — Jalur ${b.meta.arah} Lajur ${b.meta.lajur}</title>
-<style>
-body{font:14px/1.5 system-ui,sans-serif;color:#111;margin:2rem;max-width:60rem}
-h1{font-size:1.4rem;margin:0 0 .2rem}.sub{color:#666;margin:0 0 1.5rem}
-table{border-collapse:collapse;width:100%;font-size:13px}th,td{border:1px solid #ddd;padding:6px 10px;text-align:left}
-th{background:#f4f4f4}.n{text-align:right;font-variant-numeric:tabular-nums}
-.kpi{display:flex;gap:1.5rem;flex-wrap:wrap;margin:1rem 0}.kpi div{border:1px solid #ddd;padding:.7rem 1rem;border-radius:6px}
-.kpi b{display:block;font-size:1.6rem}.muted{color:#888;font-size:12px}
-</style></head><body>
-<h1>${project.roadName}</h1>
-<p class="sub">Jalur ${b.meta.arah} · Lajur ${b.meta.lajur} · ${dateStamp(b.meta.startedAt)}${
-    project.notes ? " · " + project.notes : ""
-  }</p>
-<div class="kpi">
-  <div><span class="muted">IRI RUAS</span><b>${a.iri.toFixed(2)}</b>m/km — ${CONDITION_LABEL[a.condition]}</div>
-  <div><span class="muted">PANJANG</span><b>${(a.lengthM / 1000).toFixed(2)}</b>km</div>
-  <div><span class="muted">GUNCANGAN</span><b>${b.bumps.length}</b>${
-    a.lengthM > 0 ? ` (${((b.bumps.length / a.lengthM) * 1000).toFixed(1)}/km)` : ""
-  }</div>
-  <div><span class="muted">DATA SAH</span><b>${a.validPercent.toFixed(0)}</b>%</div>
-</div>
-<h2>Segmen 100 m</h2>
-<table><thead><tr><th>STA awal</th><th>STA akhir</th><th class="n">IRI</th><th>Kondisi</th></tr></thead>
-<tbody>${rows}</tbody></table>
-<p class="muted">Dihasilkan JalanScan Pro. Verifikasi keaslian melalui manifest.json + manifest.sig.</p>
-</body></html>`;
+  const staOffset = project.staOffsetM;
+  const H = (v: string): Cell => ({ v, s: "header" });
+  const num = (v: number): Cell => ({ v: Number(v.toFixed(2)), s: "num2" });
+
+  // Sheet 1 — Ringkasan
+  const ringkasan: Cell[][] = [
+    [{ v: "Laporan IRI — JalanScan Pro", s: "title" }],
+    [],
+    [{ v: "Proyek", s: "header" }, { v: project.name }],
+    [{ v: "Ruas", s: "header" }, { v: project.roadName }],
+    [{ v: "Jalur / Lajur", s: "header" }, { v: `${b.meta.arah} / ${b.meta.lajur}` }],
+    [{ v: "Tanggal", s: "header" }, { v: dateStamp(b.meta.startedAt) }],
+    [{ v: "Metode", s: "header" }, { v: `Quarter-car golden car (FOH), K=${a.coefficient}` }],
+    [],
+    [{ v: "IRI ruas (m/km)", s: "header" }, num(a.iri)],
+    [{ v: "Kondisi", s: "header" }, { v: CONDITION_LABEL[a.condition] }],
+    [{ v: "Panjang (m)", s: "header" }, num(a.lengthM)],
+    [{ v: "Kecepatan rata (km/j)", s: "header" }, num(a.meanSpeedKmh)],
+    [{ v: "Data sah (%)", s: "header" }, num(a.validPercent)],
+    [{ v: "Guncangan", s: "header" }, { v: b.bumps.length, s: "int" }],
+    [{ v: "Foto lubang", s: "header" }, { v: b.photos.filter((p) => p.kind === "anomali").length, s: "int" }],
+    [{ v: "Foto kilometer", s: "header" }, { v: b.photos.filter((p) => p.kind === "kilometer").length, s: "int" }],
+    [],
+    [{ v: "Distribusi kondisi (per seksi)", s: "title" }],
+    [H("Kondisi"), H("Jumlah"), H("Persen")],
+    ...COND_ORDER.map((k) => [
+      { v: CONDITION_LABEL[k], s: COND_STYLE[k] } as Cell,
+      { v: a.distribution[k].count, s: "int" } as Cell,
+      num(a.distribution[k].percent),
+    ]),
+  ];
+
+  // Sheet 2 — Seksi 100 m
+  const seksi: Cell[][] = [
+    [H("STA awal"), H("STA akhir"), H("Panjang m"), H("IRI m/km"), H("Kondisi"), H("Ʃ|Δ| mm"), H("Peak mm"), H("Kec km/j")],
+    ...a.sections.map((s) => [
+      { v: formatStationing(s.startM + staOffset) } as Cell,
+      { v: formatStationing(s.endM + staOffset) } as Cell,
+      num(s.endM - s.startM),
+      { v: Number(s.iri.toFixed(2)), s: COND_STYLE[s.condition] } as Cell,
+      { v: CONDITION_LABEL[s.condition] } as Cell,
+      num(s.sumAbsDevMm),
+      num(s.peakDevMm),
+      num(s.meanSpeedKmh),
+    ]),
+  ];
+
+  // Sheet 3 — Anomali (guncangan)
+  const anomali: Cell[][] = [
+    [H("ID"), H("STA"), H("Jarak m"), H("Keparahan"), H("Puncak g"), H("Ternormal g"), H("Kec km/j"), H("Lat"), H("Lon")],
+    ...b.bumps.map((bp) => [
+      { v: bp.id } as Cell,
+      { v: formatStationing(bp.distanceM + staOffset) } as Cell,
+      num(bp.distanceM),
+      { v: BUMP_LABEL[bp.severity] } as Cell,
+      num(bp.peakG),
+      num(bp.normalizedG),
+      num(bp.speedKmh),
+      { v: bp.latitude ?? "" } as Cell,
+      { v: bp.longitude ?? "" } as Cell,
+    ]),
+  ];
+
+  const sheets: Sheet[] = [
+    { name: "Ringkasan", rows: ringkasan, colWidths: [26, 22, 12] },
+    { name: "Seksi 100m", rows: seksi, colWidths: [12, 12, 11, 10, 13, 10, 10, 10], freezeRows: 1 },
+    { name: "Anomali", rows: anomali, colWidths: [12, 10, 10, 12, 10, 12, 10, 12, 12], freezeRows: 1 },
+  ];
+
+  // Sheet 4 — Sampel mentah (dibatasi agar berkas wajar).
+  const MAX = 8000;
+  const sampleRows: Cell[][] = [
+    [H("Waktu ISO"), H("Jarak m"), H("STA"), H("Kec km/j"), H("az m/s²"), H("Roll"), H("Pitch"), H("Yaw"), H("Lat"), H("Lon"), H("Sah")],
+  ];
+  const step = Math.max(1, Math.ceil(b.samples.length / MAX));
+  for (let i = 0; i < b.samples.length; i += step) {
+    const s = b.samples[i];
+    sampleRows.push([
+      { v: iso(s.t) }, num(s.distanceM), { v: formatStationing(s.distanceM + staOffset) },
+      num(s.speedKmh), num(s.az), num(s.roll), num(s.pitch), num(s.yaw),
+      { v: s.lat ?? "" }, { v: s.lon ?? "" }, { v: s.valid ? 1 : 0, s: "int" },
+    ]);
+  }
+  sheets.push({ name: "Sampel", rows: sampleRows, colWidths: [22, 10, 10, 10, 10, 8, 8, 8, 12, 12, 6], freezeRows: 1 });
+
+  return buildXlsx(sheets);
 }
 
-/**
- * Menyusun ZIP satu sesi lengkap dengan manifest bertanda tangan.
- * @param vault untuk mendekripsi bingkai foto
- */
+/* --------------------------------- HTML --------------------------------- */
+
+function bytesToDataUri(bytes: Uint8Array, mime: string): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return `data:${mime};base64,${btoa(bin)}`;
+}
+
+function reportHtml(
+  project: Project,
+  b: SessionBundle,
+  concernPhotos: Record<string, string>,
+  kmPhotos: { sta: string; uri: string }[],
+): string {
+  const a = b.analysis;
+  const off = project.staOffsetM;
+  const th = LIGHT_THEME;
+
+  const routePts = b.track.map((p) => ({ lat: p.latitude, lon: p.longitude, distanceM: p.distanceM }));
+  const route = routeSchematicSvg(routePts, a.sections, { theme: th, height: 280 });
+  const deviation = deviationGraphSvg(a.profileMm, a.sections, a.spacingM, { theme: th, height: 190 });
+  const fineBars = iriBarsSvg(a.fineSegments, project.thresholds, { theme: th, height: 170 });
+  const sectionBars = iriBarsSvg(a.sections, project.thresholds, { theme: th, height: 150 });
+
+  const distRows = COND_ORDER.map(
+    (k) =>
+      `<div class="qrow"><span class="sw" style="background:${CONDITION_HEX[k]}"></span>${CONDITION_LABEL[k]}<b>${a.distribution[k].count}</b><span class="muted">${a.distribution[k].percent.toFixed(1)}%</span></div>`,
+  ).join("");
+
+  const sectionTable = a.sections
+    .map(
+      (s) =>
+        `<tr><td>${formatStationing(s.startM + off)}</td><td>${formatStationing(s.endM + off)}</td><td class="n" style="color:${CONDITION_HEX[s.condition]};font-weight:600">${s.iri.toFixed(2)}</td><td>${CONDITION_LABEL[s.condition]}</td><td class="n">${s.sumAbsDevMm.toFixed(1)}</td><td class="n">${s.peakDevMm.toFixed(1)}</td><td class="n">${s.meanSpeedKmh.toFixed(0)}</td></tr>`,
+    )
+    .join("");
+
+  const concerns = a.concerns
+    .map((c) => {
+      const photo = concernPhotos[`${c.rank}`];
+      return `<div class="concern">
+        <div class="chead">#${c.rank} <b style="color:${CONDITION_HEX[c.condition]}">IRI ${c.iri.toFixed(2)} m/km</b>
+          <span class="muted">${formatStationing(c.startM + off)}–${formatStationing(c.endM + off)} · ${c.meanSpeedKmh.toFixed(0)} km/j · ${CONDITION_LABEL[c.condition]}</span></div>
+        <div class="cmeta">Ʃ|Δ|: <b>${c.sumAbsDevMm.toFixed(1)} mm</b> &nbsp; Peak: <b>${c.peakDevMm.toFixed(1)} mm</b></div>
+        <div class="cbody">
+          <div class="cprofile">${miniProfileSvg(c.profileSliceMm, { theme: th })}</div>
+          ${photo ? `<img class="cphoto" src="${photo}" alt="foto lubang #${c.rank}"/>` : `<div class="cphoto noimg">tanpa foto</div>`}
+        </div>
+      </div>`;
+    })
+    .join("");
+
+  const kmGallery = kmPhotos.length
+    ? `<h2>Foto per kilometer (${kmPhotos.length})</h2><div class="kmgrid">${kmPhotos
+        .map((p) => `<figure><img src="${p.uri}" alt="km ${p.sta}"/><figcaption>STA ${p.sta}</figcaption></figure>`)
+        .join("")}</div>`
+    : "";
+
+  return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Laporan IRI — ${esc(project.roadName)} — Jalur ${b.meta.arah} Lajur ${b.meta.lajur}</title>
+<style>
+:root{--ink:#0f171b;--muted:#6b7a81;--line:#e1e5e7;--bg:#fff;--panel:#f6f8f9}
+*{box-sizing:border-box}
+body{font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--ink);margin:0;background:var(--bg)}
+.wrap{max-width:60rem;margin:0 auto;padding:2rem 1.4rem}
+h1{font-size:1.5rem;margin:0 0 .2rem}h2{font-size:1.05rem;margin:1.8rem 0 .7rem;padding-bottom:.3rem;border-bottom:2px solid var(--line)}
+.sub{color:var(--muted);margin:0 0 1.2rem}
+.plate{display:inline-block;border:1px solid var(--line);border-radius:5px;padding:.25rem .5rem;font:600 .68rem/1 monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:.7rem;margin:1rem 0}
+.kpi>div{border:1px solid var(--line);border-radius:8px;padding:.7rem .9rem;background:var(--panel)}
+.kpi b{display:block;font-size:1.5rem;line-height:1.1}.kpi .u{color:var(--muted);font-size:.7rem;text-transform:uppercase;letter-spacing:.06em}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+.card{border:1px solid var(--line);border-radius:8px;padding:.7rem;background:var(--bg)}
+.card h3{margin:0 0 .5rem;font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.inputs{display:grid;grid-template-columns:1fr 1fr;gap:.3rem 1.2rem;font-size:.9rem}
+.inputs .k{color:var(--muted)}
+.qrow{display:flex;align-items:center;gap:.5rem;font-size:.9rem;padding:.15rem 0}.qrow b{margin-left:auto}.qrow .muted{color:var(--muted);width:3rem;text-align:right}
+.sw{width:11px;height:11px;border-radius:2px;display:inline-block}
+table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{border:1px solid var(--line);padding:5px 9px;text-align:left}th{background:var(--panel)}
+.n{text-align:right;font-variant-numeric:tabular-nums}
+.muted{color:var(--muted)}
+.concern{border:1px solid var(--line);border-radius:8px;padding:.7rem;margin:.7rem 0;break-inside:avoid}
+.chead{font-size:.95rem}.cmeta{color:#d23b2e;font-size:.85rem;margin:.2rem 0 .5rem}
+.cbody{display:grid;grid-template-columns:1fr 1fr;gap:.7rem;align-items:center}
+.cphoto{width:100%;border-radius:6px;max-height:230px;object-fit:cover}
+.cphoto.noimg{display:grid;place-items:center;background:var(--panel);color:var(--muted);height:120px}
+.kmgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(9rem,1fr));gap:.6rem}
+.kmgrid figure{margin:0}.kmgrid img{width:100%;border-radius:6px;display:block}.kmgrid figcaption{font:600 .7rem/1.4 monospace;color:var(--muted);margin-top:.2rem}
+.foot{margin-top:2rem;padding-top:1rem;border-top:1px solid var(--line);color:var(--muted);font-size:.78rem}
+@media print{.wrap{max-width:none}.concern{break-inside:avoid}}
+@media (max-width:640px){.two,.cbody{grid-template-columns:1fr}}
+</style></head><body><div class="wrap">
+<span class="plate">JalanScan Pro</span>
+<h1>Laporan IRI — ${esc(project.roadName)}</h1>
+<p class="sub">Jalur ${b.meta.arah} · Lajur ${b.meta.lajur} · ${dateStamp(b.meta.startedAt)}${project.notes ? " · " + esc(project.notes) : ""} · dibuat ${new Date().toLocaleString("id-ID")}</p>
+
+<h2>Ringkasan</h2>
+<div class="kpi">
+  <div><span class="u">IRI ruas</span><b style="color:${CONDITION_HEX[a.condition]}">${a.iri.toFixed(2)}</b>m/km · ${CONDITION_LABEL[a.condition]}</div>
+  <div><span class="u">Panjang</span><b>${(a.lengthM / 1000).toFixed(2)}</b>km</div>
+  <div><span class="u">Kecepatan rata</span><b>${a.meanSpeedKmh.toFixed(0)}</b>km/j</div>
+  <div><span class="u">Data sah</span><b>${a.validPercent.toFixed(0)}</b>%</div>
+  <div><span class="u">Guncangan</span><b>${b.bumps.length}</b>${a.lengthM > 0 ? `${((b.bumps.length / a.lengthM) * 1000).toFixed(1)}/km` : ""}</div>
+  <div><span class="u">Foto</span><b>${b.photos.length}</b>lubang ${b.photos.filter((p) => p.kind === "anomali").length} · km ${b.photos.filter((p) => p.kind === "kilometer").length}</div>
+</div>
+
+<div class="two">
+  <div class="card"><h3>Masukan & metode</h3>
+    <div class="inputs">
+      <span class="k">Satuan</span><span>m/km (metrik)</span>
+      <span class="k">Model</span><span>Quarter-car golden car (FOH)</span>
+      <span class="k">Koefisien K</span><span>${a.coefficient} (IRI mentah ${a.iriRaw.toFixed(2)})</span>
+      <span class="k">Baik ≤</span><span>${project.thresholds.baik} m/km</span>
+      <span class="k">Sedang ≤</span><span>${project.thresholds.sedang} m/km</span>
+      <span class="k">Rusak ringan ≤</span><span>${project.thresholds.rusakRingan} m/km</span>
+      <span class="k">GPS awal</span><span>${a.gpsStart ? `${a.gpsStart.lat.toFixed(5)}, ${a.gpsStart.lon.toFixed(5)}` : "-"}</span>
+      <span class="k">GPS akhir</span><span>${a.gpsEnd ? `${a.gpsEnd.lat.toFixed(5)}, ${a.gpsEnd.lon.toFixed(5)}` : "-"}</span>
+    </div>
+  </div>
+  <div class="card"><h3>Distribusi kualitas (per seksi)</h3>${distRows}</div>
+</div>
+
+<div class="two" style="margin-top:1rem">
+  <div class="card"><h3>Peta rute (skematik, per kondisi)</h3>${route}</div>
+  <div class="card"><h3>Deviasi profil sepanjang rute (mm)</h3>${deviation}</div>
+</div>
+
+<h2>IRI per segmen (${project.thresholds ? "" : ""}halus)</h2>
+<div class="card">${fineBars}</div>
+<h2>IRI per seksi 100 m</h2>
+<div class="card">${sectionBars}</div>
+
+<h2>Segmen perlu perhatian (top ${a.concerns.length})</h2>
+${concerns}
+
+<h2>Tabel seksi 100 m</h2>
+<table><thead><tr><th>STA awal</th><th>STA akhir</th><th class="n">IRI</th><th>Kondisi</th><th class="n">Ʃ|Δ| mm</th><th class="n">Peak mm</th><th class="n">km/j</th></tr></thead><tbody>${sectionTable}</tbody></table>
+
+${kmGallery}
+
+<div class="foot">Dihasilkan JalanScan Pro · IRI dihitung dengan model quarter-car golden car (ASTM E1926) diskretisasi first-order hold.
+Verifikasi keaslian: cocokkan SHA-256 tiap berkas dengan manifest.json, lalu verifikasi manifest.sig (Ed25519) memakai kunci publik di manifest.</div>
+</div></body></html>`;
+}
+
+function esc(s: string): string {
+  return s.replace(/[&<>"]/g, (c) => (c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : "&quot;"));
+}
+
+/* ------------------------------- pembangun ------------------------------ */
+
 export async function buildSessionZip(
   vault: Vault,
   project: Project,
@@ -210,58 +395,79 @@ export async function buildSessionZip(
   const folder = sessionFolderName(bundle.meta);
   const staOffset = project.staOffsetM;
 
-  const files: Array<{ path: string; data: Uint8Array | string }> = [
+  // Foto: dekripsi, tulis ke sub-folder terpisah lubang/kilometer, dan siapkan
+  // data-URI untuk disematkan di laporan HTML.
+  const anomaliByDist: { distanceM: number; uri: string }[] = [];
+  const kmPhotos: { sta: string; uri: string }[] = [];
+  const files: Array<{ path: string; data: Uint8Array | string }> = [];
+
+  for (const p of bundle.photos) {
+    const bytes = await getPhotoBytes(vault, p.id);
+    if (!bytes) continue;
+    const uri = bytesToDataUri(bytes, p.mime);
+    if (p.kind === "kilometer") {
+      const sta = formatStationing(p.distanceM + staOffset);
+      files.push({ path: `${folder}/foto/kilometer/km_${sta.replace("+", "_")}.jpg`, data: bytes });
+      kmPhotos.push({ sta, uri });
+    } else {
+      files.push({ path: `${folder}/foto/lubang/lubang_${p.bumpId ?? p.id}.jpg`, data: bytes });
+      anomaliByDist.push({ distanceM: p.distanceM, uri });
+    }
+  }
+
+  // Cocokkan tiap segmen perhatian ke foto lubang terdekat.
+  const concernPhotos: Record<string, string> = {};
+  for (const c of bundle.analysis.concerns) {
+    const mid = (c.startM + c.endM) / 2;
+    let best: { distanceM: number; uri: string } | undefined;
+    let gap = Infinity;
+    for (const ph of anomaliByDist) {
+      const g = Math.abs(ph.distanceM - mid);
+      if (g < gap) {
+        gap = g;
+        best = ph;
+      }
+    }
+    if (best && gap < Math.max(60, c.endM - c.startM)) concernPhotos[`${c.rank}`] = best.uri;
+  }
+
+  files.push(
+    { path: `${folder}/laporan.html`, data: reportHtml(project, bundle, concernPhotos, kmPhotos) },
     { path: `${folder}/ringkasan.json`, data: summaryJson(project, bundle) },
-    { path: `${folder}/laporan.html`, data: reportHtml(project, bundle) },
     { path: `${folder}/sampel_mentah.csv`, data: samplesCsv(bundle.samples, staOffset) },
-    { path: `${folder}/segmen_iri.csv`, data: segmentsCsv(bundle.analysis.segments, staOffset) },
-    { path: `${folder}/guncangan.csv`, data: bumpsCsv(bundle.bumps, staOffset) },
+    { path: `${folder}/seksi_iri.csv`, data: sectionsCsv(bundle.analysis, staOffset) },
+    { path: `${folder}/anomali.csv`, data: bumpsCsv(bundle.bumps, staOffset) },
     {
       path: `${folder}/rute.geojson`,
       data: JSON.stringify(
         toGeoJsonRoute(
           bundle.track,
-          bundle.analysis.segments.map((s) => ({
-            startM: s.startM,
-            endM: s.endM,
-            iri: s.iri,
-            condition: CONDITION_LABEL[s.condition],
-            meanSpeedKmh: bundle.analysis.meanSpeedKmh,
+          bundle.analysis.sections.map((s) => ({
+            startM: s.startM, endM: s.endM, iri: s.iri,
+            condition: CONDITION_LABEL[s.condition], meanSpeedKmh: s.meanSpeedKmh,
           })),
         ),
-        null,
-        2,
+        null, 2,
       ),
     },
-  ];
+  );
 
-  // Foto: dekripsi tiap bingkai lalu tulis ke sub-folder.
-  for (const p of bundle.photos) {
-    const bytes = await getPhotoBytes(vault, p.id);
-    if (!bytes) continue;
-    const label =
-      p.kind === "kilometer"
-        ? `km_${formatStationing(p.distanceM + staOffset).replace("+", "_")}`
-        : `anomali_${p.bumpId ?? p.id}`;
-    files.push({ path: `${folder}/foto/${label}.jpg`, data: bytes });
-  }
+  // Excel (biner) — dibangun lalu ditambahkan sebagai byte.
+  const xlsxBytes = new Uint8Array(await buildWorkbook(project, bundle).arrayBuffer());
+  files.push({ path: `${folder}/laporan.xlsx`, data: xlsxBytes });
 
   // Manifest: sidik SHA-256 tiap berkas.
   const manifestEntries: Array<{ path: string; sha256: string; bytes: number }> = [];
-  for (const f of files) {
-    const bytes = typeof f.data === "string" ? new TextEncoder().encode(f.data) : f.data;
-    manifestEntries.push({
-      path: f.path,
-      sha256: await sha256Hex(bytes),
-      bytes: bytes.length,
-    });
-    zip.add(f.path, f.data);
+  for (const file of files) {
+    const bytes = typeof file.data === "string" ? new TextEncoder().encode(file.data) : file.data;
+    manifestEntries.push({ path: file.path, sha256: await sha256Hex(bytes), bytes: bytes.length });
+    zip.add(file.path, file.data);
   }
 
   const keys = await generateSigningKeys();
   const manifest = {
     aplikasi: "JalanScan Pro",
-    versi_manifest: 1,
+    versi_manifest: 2,
     dibuat: new Date().toISOString(),
     proyek: project.name,
     ruas: project.roadName,
@@ -280,13 +486,10 @@ export async function buildSessionZip(
     [
       "Verifikasi keaslian data",
       "=========================",
-      "1. Hitung SHA-256 tiap berkas, cocokkan dengan nilai di manifest.json.",
+      "1. Hitung SHA-256 tiap berkas, cocokkan dengan manifest.json.",
       "2. Verifikasi manifest.sig terhadap isi manifest.json memakai kunci publik",
-      "   Ed25519 yang tercantum di manifest.json (field kunci_publik).",
-      "Bila keduanya cocok, data tidak berubah sejak keluar dari perangkat.",
-      "",
-      "Catatan: tanda tangan membuktikan INTEGRITAS (data utuh), belum menautkan",
-      "ke identitas tepercaya — penambatan kunci ke operator adalah langkah lanjutan.",
+      "   Ed25519 (field kunci_publik di manifest.json).",
+      "Cocok keduanya = data tidak berubah sejak keluar dari perangkat.",
     ].join("\n"),
   );
 

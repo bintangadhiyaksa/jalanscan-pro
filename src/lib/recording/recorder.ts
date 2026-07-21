@@ -113,6 +113,8 @@ export interface RecorderConfig {
   eiri?: EIriCalibration;
   mount?: MountGeometry;
   photoIntervalM: number;
+  /** Ambil foto otomatis saat anomali terdeteksi. Baku true. */
+  photoOnAnomaly?: boolean;
   sampleHz: number;
 }
 
@@ -332,7 +334,7 @@ export class Recorder {
     this.bumpCount += 1;
     this.cb.onBump?.(bump);
 
-    if (!this.grabber?.available) return;
+    if (this.cfg.photoOnAnomaly === false || !this.grabber?.available) return;
     const plan = planShot(bump.speedKmh, this.cfg.mount ?? DEFAULT_MOUNT);
     const targetMs = bump.timestamp - plan.leadTime * 1000;
     const frame = this.grabber.grabNearest(targetMs);

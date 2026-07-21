@@ -14,7 +14,13 @@ import { analyzeSession, type SessionAnalysis } from "@/lib/recording/analysis";
 import { buildSessionZip, downloadBlob, sessionFolderName } from "@/lib/export/session";
 import type { TrackPoint } from "@/lib/core/geo";
 import { formatStationing } from "@/lib/core/geo";
-import { classifyIri, CONDITION_LABEL, type ConditionClass } from "@/lib/core/iri";
+import { CONDITION_LABEL, type ConditionClass } from "@/lib/core/iri";
+import {
+  deviationGraphSvg,
+  iriBarsSvg,
+  miniProfileSvg,
+  DARK_THEME,
+} from "@/lib/report/charts";
 import type { Project, SessionMeta, Sample, PhotoMeta } from "@/lib/store/types";
 import type { BumpEvent } from "@/lib/core/bumps";
 import { ConditionChip, ConditionBar, StatTile, TopBar, Eyebrow, BumpChip } from "@/components/ui";
@@ -29,7 +35,6 @@ const CONDITION_COLOR: Record<ConditionClass, string> = {
   rusak_berat: "#eb5b4c",
 };
 
-/** Membuat titik jejak dari sampel: satu tiap ~8 m yang punya koordinat. */
 function trackFromSamples(samples: Sample[]): TrackPoint[] {
   const out: TrackPoint[] = [];
   let lastD = -Infinity;
@@ -42,8 +47,12 @@ function trackFromSamples(samples: Sample[]): TrackPoint[] {
   return out;
 }
 
+function Svg({ html }: { html: string }) {
+  return <div dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
 export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: string; sessionId: string }) {
-  const { vault } = useApp();
+  const { vault, settings } = useApp();
   const [project, setProject] = useState<Project | null>(null);
   const [meta, setMeta] = useState<SessionMeta | null>(null);
   const [samples, setSamples] = useState<Sample[]>([]);
@@ -52,6 +61,7 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
   const [analysis, setAnalysis] = useState<SessionAnalysis | null>(null);
   const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({});
   const [exporting, setExporting] = useState(false);
+  const [tab, setTab] = useState<"ringkasan" | "grafik" | "seksi" | "foto">("ringkasan");
 
   useEffect(() => {
     if (!vault) return;
@@ -66,11 +76,18 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
       setBumps(await getSessionBumps(vault, sessionId));
       const ph = await listPhotos(vault, sessionId);
       setPhotos(ph);
-      if (p) setAnalysis(analyzeSession(smp, p.thresholds));
-
-      // Muat pratinjau foto (dekripsi ke object URL).
+      if (p) {
+        setAnalysis(
+          analyzeSession(smp, p.thresholds, {
+            coefficient: p.iriCoefficient ?? 1,
+            sectionLengthM: settings?.sectionLengthM ?? 100,
+            fineLengthM: settings?.segmentLengthM ?? 25,
+            concernCount: settings?.concernCount ?? 10,
+          }),
+        );
+      }
       const urls: Record<string, string> = {};
-      for (const photo of ph.slice(0, 12)) {
+      for (const photo of ph.slice(0, 40)) {
         const bytes = await getPhotoBytes(vault, photo.id);
         if (bytes) urls[photo.id] = URL.createObjectURL(new Blob([bytes as BlobPart], { type: photo.mime }));
       }
@@ -82,33 +99,39 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
         return {};
       });
     };
-  }, [vault, projectId, sessionId]);
+  }, [vault, projectId, sessionId, settings]);
 
   const mapPoints = useMemo<MapPoint[]>(() => {
     if (!analysis || samples.length === 0) return [];
-    const segs = analysis.segments;
-    const track = trackFromSamples(samples);
-    return track.map((p) => {
+    const segs = analysis.sections;
+    return trackFromSamples(samples).map((p) => {
       const seg = segs.find((s) => p.distanceM >= s.startM && p.distanceM < s.endM) ?? segs[segs.length - 1];
-      return {
-        lat: p.latitude,
-        lon: p.longitude,
-        color: seg ? CONDITION_COLOR[seg.condition] : "#83959d",
-      };
+      return { lat: p.latitude, lon: p.longitude, color: seg ? CONDITION_COLOR[seg.condition] : "#83959d" };
     });
   }, [analysis, samples]);
+
+  const anomaliPhotos = useMemo(() => photos.filter((p) => p.kind === "anomali"), [photos]);
+  const kmPhotos = useMemo(() => photos.filter((p) => p.kind === "kilometer"), [photos]);
+
+  const concernPhotoFor = (midM: number): PhotoMeta | undefined => {
+    let best: PhotoMeta | undefined;
+    let gap = Infinity;
+    for (const p of anomaliPhotos) {
+      const g = Math.abs(p.distanceM - midM);
+      if (g < gap) {
+        gap = g;
+        best = p;
+      }
+    }
+    return best && gap < 80 ? best : undefined;
+  };
 
   const doExport = async () => {
     if (!vault || !project || !meta || !analysis) return;
     setExporting(true);
     try {
       const zip = await buildSessionZip(vault, project, {
-        meta,
-        samples,
-        bumps,
-        photos,
-        analysis,
-        track: trackFromSamples(samples),
+        meta, samples, bumps, photos, analysis, track: trackFromSamples(samples),
       });
       downloadBlob(zip, `${sessionFolderName(meta)}.zip`);
     } finally {
@@ -126,7 +149,15 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
   }
 
   const a = analysis;
+  const off = project.staOffsetM;
   const bumpsPerKm = a.lengthM > 0 ? (bumps.length / a.lengthM) * 1000 : 0;
+
+  const TABS = [
+    { id: "ringkasan", label: "Ringkasan" },
+    { id: "grafik", label: "Grafik" },
+    { id: "seksi", label: "Seksi" },
+    { id: "foto", label: "Foto" },
+  ] as const;
 
   return (
     <div className="screen">
@@ -135,16 +166,31 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
         onBack={() => nav.replace({ name: "project", projectId })}
         right={<ConditionChip condition={a.condition} />}
       />
+      {/* tab */}
+      <div style={{ display: "flex", gap: 4, padding: "0.6rem 1rem", borderBottom: "1px solid var(--line-soft)", overflowX: "auto" }}>
+        {TABS.map((tb) => (
+          <button
+            key={tb.id}
+            onClick={() => setTab(tb.id)}
+            className="btn"
+            style={{
+              minHeight: 36, padding: "0.35rem 0.8rem", fontSize: "0.82rem",
+              background: tab === tb.id ? "var(--marka)" : "transparent",
+              color: tab === tb.id ? "var(--marka-ink)" : "var(--ink-2)",
+              border: tab === tb.id ? "none" : "1px solid var(--line)",
+            }}
+          >
+            {tb.label}
+          </button>
+        ))}
+      </div>
+
       <div className="screen-scroll">
         <div className="container stack fade-up" style={{ gap: "1rem" }}>
           <div>
             <Eyebrow>{project.roadName}</Eyebrow>
-            <h1 style={{ fontSize: "1.3rem", margin: "0.2rem 0 0" }}>
-              Jalur {meta.arah} · Lajur {meta.lajur}
-            </h1>
-            <div className="muted" style={{ fontSize: "0.82rem", marginTop: 2 }}>
-              {new Date(meta.startedAt).toLocaleString("id-ID")}
-            </div>
+            <h1 style={{ fontSize: "1.3rem", margin: "0.2rem 0 0" }}>Jalur {meta.arah} · Lajur {meta.lajur}</h1>
+            <div className="muted" style={{ fontSize: "0.82rem", marginTop: 2 }}>{new Date(meta.startedAt).toLocaleString("id-ID")}</div>
           </div>
 
           {meta.needsRepeat && (
@@ -154,90 +200,146 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
             </div>
           )}
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.6rem" }}>
-            <StatTile label="IRI ruas (cIRI)" value={a.iri.toFixed(2)} unit="m/km" tone={a.condition === "baik" ? "baik" : a.condition === "rusak_berat" ? "kritis" : "peringatan"} />
-            <StatTile label="Panjang" value={(a.lengthM / 1000).toFixed(2)} unit="km" />
-            <StatTile label="Kecepatan rata" value={a.meanSpeedKmh.toFixed(0)} unit="km/j" />
-            <StatTile label="Data sah" value={a.validPercent.toFixed(0)} unit="%" tone={a.validPercent >= 80 ? "baik" : "peringatan"} />
-            <StatTile label="Guncangan" value={bumps.length} unit={`(${bumpsPerKm.toFixed(1)}/km)`} />
-            <StatTile label="Foto" value={photos.length} />
-          </div>
-
-          <div className="card card-pad">
-            <div className="label" style={{ marginBottom: 10 }}>Sebaran kondisi (panjang jalan)</div>
-            <ConditionBar breakdown={a.breakdown} />
-          </div>
-
-          {mapPoints.length > 0 && (
-            <div className="card" style={{ overflow: "hidden" }}>
-              <div style={{ height: 240 }}>
-                <RouteMap points={mapPoints} live={false} interactive />
+          {tab === "ringkasan" && (
+            <>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.6rem" }}>
+                <StatTile label="IRI ruas (cIRI)" value={a.iri.toFixed(2)} unit="m/km" tone={a.condition === "baik" ? "baik" : a.condition === "rusak_berat" ? "kritis" : "peringatan"} />
+                <StatTile label="Panjang" value={(a.lengthM / 1000).toFixed(2)} unit="km" />
+                <StatTile label="Kecepatan rata" value={a.meanSpeedKmh.toFixed(0)} unit="km/j" />
+                <StatTile label="Data sah" value={a.validPercent.toFixed(0)} unit="%" tone={a.validPercent >= 80 ? "baik" : "peringatan"} />
+                <StatTile label="Lubang (anomali)" value={bumps.length} unit={`(${bumpsPerKm.toFixed(1)}/km)`} />
+                <StatTile label="Foto" value={photos.length} unit={`L${anomaliPhotos.length}·KM${kmPhotos.length}`} />
               </div>
-              <div className="muted" style={{ fontSize: "0.72rem", padding: "0.5rem 0.7rem" }}>
-                Rute diwarnai per kondisi ruas 100 m. Geser & cubit untuk memperbesar.
-              </div>
-            </div>
-          )}
 
-          {/* Segmen */}
-          <div className="card" style={{ overflow: "hidden" }}>
-            <div className="label" style={{ padding: "0.8rem 0.9rem 0.4rem" }}>Segmen 100 m</div>
-            <div style={{ maxHeight: 260, overflowY: "auto" }}>
-              {a.segments.map((s, i) => (
-                <div
-                  key={i}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "0.6rem",
-                    padding: "0.55rem 0.9rem",
-                    borderTop: "1px solid var(--line-soft)",
-                  }}
-                >
-                  <span style={{ width: 8, height: 22, borderRadius: 2, background: CONDITION_COLOR[s.condition], flexShrink: 0 }} />
-                  <span className="mono muted" style={{ fontSize: "0.76rem", flex: 1 }}>
-                    {formatStationing(s.startM + project.staOffsetM)} – {formatStationing(s.endM + project.staOffsetM)}
-                  </span>
-                  <span className="mono" style={{ fontWeight: 600 }}>{s.iri.toFixed(2)}</span>
-                  <span className="muted" style={{ fontSize: "0.72rem", width: 74, textAlign: "right" }}>{CONDITION_LABEL[s.condition]}</span>
+              {a.coefficient !== 1 && (
+                <div className="muted mono" style={{ fontSize: "0.74rem" }}>
+                  IRI mentah {a.iriRaw.toFixed(2)} × K {a.coefficient} = {a.iri.toFixed(2)} m/km
                 </div>
-              ))}
-            </div>
-          </div>
+              )}
 
-          {/* Foto */}
-          {photos.length > 0 && (
-            <div>
-              <div className="label" style={{ marginBottom: 8 }}>Foto ({photos.length})</div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
-                {photos.slice(0, 12).map((p) => (
-                  <div key={p.id} className="card" style={{ overflow: "hidden", aspectRatio: "4/3", position: "relative" }}>
-                    {photoUrls[p.id] ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={photoUrls[p.id]} alt={p.kind} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                    ) : (
-                      <div style={{ display: "grid", placeItems: "center", height: "100%" }} className="muted">…</div>
-                    )}
-                    <span
-                      className={`chip ${p.kind === "anomali" ? "berat" : "netral"}`}
-                      style={{ position: "absolute", left: 4, bottom: 4, fontSize: "0.56rem" }}
-                    >
-                      {p.kind === "anomali" ? p.severity ?? "anomali" : "KM"}
+              <div className="card card-pad">
+                <div className="label" style={{ marginBottom: 10 }}>Distribusi kondisi (per seksi 100 m)</div>
+                <ConditionBar breakdown={a.breakdown} />
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", marginTop: 10 }}>
+                  {(["baik", "sedang", "rusak_ringan", "rusak_berat"] as ConditionClass[]).map((k) => (
+                    <span key={k} className="mono muted" style={{ fontSize: "0.72rem" }}>
+                      {CONDITION_LABEL[k]}: <b style={{ color: CONDITION_COLOR[k] }}>{a.distribution[k].count}</b> ({a.distribution[k].percent.toFixed(0)}%)
                     </span>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            </div>
+
+              {mapPoints.length > 0 && (
+                <div className="card" style={{ overflow: "hidden" }}>
+                  <div style={{ height: 240 }}><RouteMap points={mapPoints} live={false} interactive /></div>
+                  <div className="muted" style={{ fontSize: "0.72rem", padding: "0.5rem 0.7rem" }}>Rute diwarnai per kondisi ruas 100 m.</div>
+                </div>
+              )}
+
+              {a.gpsStart && a.gpsEnd && (
+                <div className="card card-pad mono" style={{ fontSize: "0.74rem", display: "grid", gridTemplateColumns: "auto 1fr", gap: "0.3rem 0.8rem" }}>
+                  <span className="muted">GPS awal</span><span>{a.gpsStart.lat.toFixed(5)}, {a.gpsStart.lon.toFixed(5)}</span>
+                  <span className="muted">GPS akhir</span><span>{a.gpsEnd.lat.toFixed(5)}, {a.gpsEnd.lon.toFixed(5)}</span>
+                  <span className="muted">Metode</span><span>Quarter-car golden car (FOH)</span>
+                </div>
+              )}
+            </>
           )}
 
-          {/* Guncangan teratas */}
-          {bumps.length > 0 && (
+          {tab === "grafik" && (
+            <>
+              <div className="card card-pad">
+                <div className="label" style={{ marginBottom: 8 }}>Deviasi profil sepanjang rute (mm)</div>
+                <Svg html={deviationGraphSvg(a.profileMm, a.sections, a.spacingM, { theme: DARK_THEME, height: 170 })} />
+              </div>
+              <div className="card card-pad">
+                <div className="label" style={{ marginBottom: 8 }}>IRI per segmen halus ({settings?.segmentLengthM ?? 25} m)</div>
+                <Svg html={iriBarsSvg(a.fineSegments, project.thresholds, { theme: DARK_THEME, height: 150 })} />
+              </div>
+              <div className="card card-pad">
+                <div className="label" style={{ marginBottom: 8 }}>IRI per seksi 100 m</div>
+                <Svg html={iriBarsSvg(a.sections, project.thresholds, { theme: DARK_THEME, height: 130 })} />
+              </div>
+            </>
+          )}
+
+          {tab === "seksi" && (
+            <>
+              <div className="label">Segmen perlu perhatian (top {a.concerns.length})</div>
+              {a.concerns.map((c) => {
+                const photo = concernPhotoFor((c.startM + c.endM) / 2);
+                const url = photo ? photoUrls[photo.id] : undefined;
+                return (
+                  <div key={c.rank} className="card card-pad">
+                    <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+                      <span className="mono muted">#{c.rank}</span>
+                      <b className="mono" style={{ color: CONDITION_COLOR[c.condition] }}>IRI {c.iri.toFixed(2)}</b>
+                      <span className="mono muted" style={{ fontSize: "0.74rem" }}>{formatStationing(c.startM + off)}–{formatStationing(c.endM + off)} · {c.meanSpeedKmh.toFixed(0)} km/j</span>
+                    </div>
+                    <div className="mono" style={{ fontSize: "0.76rem", color: "var(--berat)", margin: "4px 0 8px" }}>
+                      Ʃ|Δ|: <b>{c.sumAbsDevMm.toFixed(1)} mm</b> · Peak: <b>{c.peakDevMm.toFixed(1)} mm</b>
+                    </div>
+                    <div style={{ display: "grid", gridTemplateColumns: url ? "1fr 1fr" : "1fr", gap: 8, alignItems: "center" }}>
+                      <Svg html={miniProfileSvg(c.profileSliceMm, { theme: DARK_THEME, height: 80 })} />
+                      {url && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={url} alt={`lubang #${c.rank}`} style={{ width: "100%", borderRadius: 6, maxHeight: 150, objectFit: "cover" }} />
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              <div className="card" style={{ overflow: "hidden" }}>
+                <div className="label" style={{ padding: "0.8rem 0.9rem 0.4rem" }}>Tabel seksi 100 m</div>
+                <div style={{ maxHeight: 340, overflowY: "auto" }} className="thin-scroll">
+                  {a.sections.map((s, i) => (
+                    <div key={i} style={{ display: "flex", alignItems: "center", gap: "0.5rem", padding: "0.5rem 0.9rem", borderTop: "1px solid var(--line-soft)" }}>
+                      <span style={{ width: 7, height: 22, borderRadius: 2, background: CONDITION_COLOR[s.condition], flexShrink: 0 }} />
+                      <span className="mono muted" style={{ fontSize: "0.72rem", flex: 1, minWidth: 0 }}>{formatStationing(s.startM + off)}</span>
+                      <span className="mono" style={{ fontWeight: 600, width: 44, textAlign: "right" }}>{s.iri.toFixed(2)}</span>
+                      <span className="mono muted" style={{ fontSize: "0.68rem", width: 58, textAlign: "right" }}>Δ{s.sumAbsDevMm.toFixed(0)}mm</span>
+                      <span className="mono muted" style={{ fontSize: "0.68rem", width: 54, textAlign: "right" }}>P{s.peakDevMm.toFixed(0)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === "foto" && (
+            <>
+              <div className="label">Foto lubang / anomali ({anomaliPhotos.length})</div>
+              {anomaliPhotos.length === 0 ? (
+                <div className="muted" style={{ fontSize: "0.85rem" }}>Tidak ada foto lubang pada sesi ini.</div>
+              ) : (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
+                  {anomaliPhotos.map((p) => (
+                    <PhotoCell key={p.id} url={photoUrls[p.id]} badge={p.severity ?? "lubang"} badgeClass="berat" sub={formatStationing(p.distanceM + off)} />
+                  ))}
+                </div>
+              )}
+
+              <div className="label" style={{ marginTop: 6 }}>Foto per kilometer ({kmPhotos.length})</div>
+              {kmPhotos.length === 0 ? (
+                <div className="muted" style={{ fontSize: "0.85rem" }}>Belum ada foto per kilometer.</div>
+              ) : (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
+                  {kmPhotos.map((p) => (
+                    <PhotoCell key={p.id} url={photoUrls[p.id]} badge="KM" badgeClass="netral" sub={formatStationing(p.distanceM + off)} />
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+
+          {bumps.length > 0 && tab === "ringkasan" && (
             <div className="card" style={{ overflow: "hidden" }}>
               <div className="label" style={{ padding: "0.8rem 0.9rem 0.4rem" }}>Guncangan terberat</div>
               {[...bumps].sort((x, y) => y.normalizedG - x.normalizedG).slice(0, 6).map((b) => (
                 <div key={b.id} style={{ display: "flex", alignItems: "center", gap: "0.6rem", padding: "0.5rem 0.9rem", borderTop: "1px solid var(--line-soft)" }}>
                   <BumpChip severity={b.severity} />
-                  <span className="mono muted" style={{ fontSize: "0.76rem", flex: 1 }}>{formatStationing(b.distanceM + project.staOffsetM)}</span>
+                  <span className="mono muted" style={{ fontSize: "0.76rem", flex: 1 }}>{formatStationing(b.distanceM + off)}</span>
                   <span className="mono" style={{ fontSize: "0.8rem" }}>{b.normalizedG.toFixed(2)} g</span>
                 </div>
               ))}
@@ -245,15 +347,29 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
           )}
 
           <button className="btn btn-primary btn-block btn-lg" onClick={doExport} disabled={exporting}>
-            {exporting ? "Menyusun ZIP…" : "⤓ Ekspor ZIP (data + foto + tanda tangan)"}
+            {exporting ? "Menyusun ZIP…" : "⤓ Ekspor lengkap (Excel, HTML, CSV, foto, tanda tangan)"}
           </button>
           <p className="muted" style={{ fontSize: "0.74rem", textAlign: "center", marginTop: "-0.3rem" }}>
-            Berisi CSV, GeoJSON, laporan HTML, foto, dan manifest bertanda tangan Ed25519.
+            laporan.xlsx · laporan.html · seksi_iri.csv · sampel_mentah.csv · rute.geojson · foto lubang & kilometer · manifest Ed25519
           </p>
-
           <div style={{ height: "1.5rem" }} />
         </div>
       </div>
+    </div>
+  );
+}
+
+function PhotoCell({ url, badge, badgeClass, sub }: { url?: string; badge: string; badgeClass: string; sub: string }) {
+  return (
+    <div className="card" style={{ overflow: "hidden", aspectRatio: "3/4", position: "relative" }}>
+      {url ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={url} alt={badge} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+      ) : (
+        <div style={{ display: "grid", placeItems: "center", height: "100%" }} className="muted">…</div>
+      )}
+      <span className={`chip ${badgeClass}`} style={{ position: "absolute", left: 4, top: 4, fontSize: "0.54rem" }}>{badge}</span>
+      <span className="mono" style={{ position: "absolute", left: 4, bottom: 4, fontSize: "0.6rem", background: "rgba(0,0,0,0.5)", color: "#fff", padding: "1px 4px", borderRadius: 3 }}>{sub}</span>
     </div>
   );
 }

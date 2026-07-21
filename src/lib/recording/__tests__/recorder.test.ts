@@ -141,7 +141,7 @@ describe("perekam end-to-end (dipompa)", () => {
     expect(a.iri).toBeLessThan(30);
     expect(a.lengthM).toBeGreaterThan(300);
     expect(a.validPercent).toBeGreaterThan(90); // mode dari_nol, kecepatan tetap
-    expect(a.segments.length).toBeGreaterThanOrEqual(3);
+    expect(a.sections.length).toBeGreaterThanOrEqual(3);
   });
 
   it("menandai data tak sah saat kecepatan di luar jendela", async () => {

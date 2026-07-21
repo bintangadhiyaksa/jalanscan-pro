@@ -70,10 +70,33 @@ export function Settings({ nav }: { nav: Nav }) {
           {/* Foto & video */}
           <section className="stack" style={{ gap: "0.7rem" }}>
             <Eyebrow>Foto & video</Eyebrow>
-            <Field label={`Foto rutin tiap ${settings.photoIntervalM} m`} hint="Selain foto anomali otomatis.">
-              <input type="range" min={200} max={2000} step={100} value={settings.photoIntervalM} onChange={(e) => updateSettings({ photoIntervalM: Number(e.target.value) })} />
+            <Toggle label="Foto otomatis saat ada lubang" hint="Ambil foto (mundur ~0,6 dtk) tiap anomali terdeteksi." checked={settings.photoOnAnomaly} onChange={(v) => updateSettings({ photoOnAnomaly: v })} />
+            <Field label={`Foto rutin tiap ${settings.photoIntervalM} m`} hint="Foto berkala per jarak, terpisah dari foto lubang. 0 = mati.">
+              <input type="range" min={0} max={2000} step={100} value={settings.photoIntervalM} onChange={(e) => updateSettings({ photoIntervalM: Number(e.target.value) })} />
             </Field>
             <Toggle label="Simpan video mentah" hint="Selain data terekap. Menambah ukuran ekspor secara signifikan." checked={settings.saveVideo} onChange={(v) => updateSettings({ saveVideo: v })} />
+          </section>
+
+          {/* Analisis & akurasi */}
+          <section className="stack" style={{ gap: "0.7rem" }}>
+            <Eyebrow>Analisis & akurasi (IRI)</Eyebrow>
+            <Field
+              label={`Koefisien kalibrasi K = ${settings.iriCoefficient.toFixed(2)}`}
+              hint="IRI dilaporkan = IRI model × K. Setel 1,00 bila belum dikalibrasi. Ubah untuk menyetarakan ke alat acuan. Berlaku untuk proyek BARU."
+            >
+              <input type="range" min={0.5} max={2} step={0.01} value={settings.iriCoefficient} onChange={(e) => updateSettings({ iriCoefficient: Number(e.target.value) })} />
+            </Field>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem" }}>
+              <Field label="Panjang segmen halus (m)" hint="Untuk grafik & tabel rinci.">
+                <input className="input mono" type="number" min={5} max={100} step={5} value={settings.segmentLengthM} onChange={(e) => updateSettings({ segmentLengthM: Math.max(5, Number(e.target.value)) })} />
+              </Field>
+              <Field label="Panjang seksi laporan (m)">
+                <input className="input mono" type="number" min={20} max={500} step={10} value={settings.sectionLengthM} onChange={(e) => updateSettings({ sectionLengthM: Math.max(20, Number(e.target.value)) })} />
+              </Field>
+            </div>
+            <Field label={`Segmen perlu perhatian di laporan: ${settings.concernCount}`}>
+              <input type="range" min={3} max={30} step={1} value={settings.concernCount} onChange={(e) => updateSettings({ concernCount: Number(e.target.value) })} />
+            </Field>
           </section>
 
           {/* Tampilan & akun */}

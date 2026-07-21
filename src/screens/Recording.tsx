@@ -183,6 +183,7 @@ export function Recording({
         eiri: calibration.eiri,
         mount: DEFAULT_MOUNT,
         photoIntervalM: settings.photoIntervalM,
+        photoOnAnomaly: settings.photoOnAnomaly,
         sampleHz,
       },
       {
@@ -225,7 +226,7 @@ export function Recording({
   };
 
   const stop = async () => {
-    if (!recorderRef.current || !vault || !identity || !project) return;
+    if (!recorderRef.current || !vault || !identity || !project || !settings) return;
     setPhase("saving");
     if (noDataTimer.current) clearTimeout(noDataTimer.current);
     wakeLockRef.current?.release().catch(() => {});
@@ -235,7 +236,12 @@ export function Recording({
     cameraRef.current?.stop();
 
     const bumps = bumpsRef.current;
-    const analysis = analyzeSession(samples, project.thresholds, calibration?.eiri?.gain ? 1 : 1);
+    const analysis = analyzeSession(samples, project.thresholds, {
+      coefficient: project.iriCoefficient ?? 1,
+      sectionLengthM: settings.sectionLengthM,
+      fineLengthM: settings.segmentLengthM,
+      concernCount: settings.concernCount,
+    });
     const sessionId = newId("ses");
     const startedAt = samples[0]?.t ?? Date.now();
     const endedAt = samples[samples.length - 1]?.t ?? Date.now();

@@ -35,6 +35,7 @@ export function NewProject({ nav }: { nav: Nav }) {
       bumpThresholds: { ...settings.bumpThresholds },
       speedPolicy: { ...settings.speedPolicy },
       staOffsetM: parseStationing(sta) ?? 0,
+      iriCoefficient: settings.iriCoefficient ?? 1,
       notes: notes.trim() || undefined,
     };
     await saveProject(vault, project);

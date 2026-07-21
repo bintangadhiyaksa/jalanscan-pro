@@ -41,6 +41,12 @@ export interface Project {
   speedPolicy: SpeedPolicy;
   /** Titik awal stationing bila survei tidak dimulai dari KM 0. */
   staOffsetM: number;
+  /**
+   * Koefisien kalibrasi IRI (K). IRI dilaporkan = IRI hasil model × K. Baku 1,0.
+   * Dipakai menyetarakan hasil ke alat acuan bila tersedia (mengikuti konvensi
+   * konversi RCI→IRI). Ikut tersimpan agar hasil dapat diaudit dan dihitung ulang.
+   */
+  iriCoefficient: number;
   notes?: string;
 }
 
@@ -133,6 +139,16 @@ export interface AppSettings {
   saveVideo: boolean;
   /** Ambil foto rutin tiap sekian meter. */
   photoIntervalM: number;
+  /** Ambil foto otomatis saat anomali (lubang) terdeteksi. */
+  photoOnAnomaly: boolean;
+  /** Panjang segmen halus untuk grafik & tabel rinci, meter. */
+  segmentLengthM: number;
+  /** Panjang seksi pelaporan (baku 100 m). */
+  sectionLengthM: number;
+  /** Jumlah "segmen perlu perhatian" teratas di laporan. */
+  concernCount: number;
+  /** Koefisien kalibrasi IRI baku untuk proyek baru. */
+  iriCoefficient: number;
   /** Nyalakan peringatan getar/nada saat kecepatan menyimpang. */
   hapticWarnings: boolean;
   /**
