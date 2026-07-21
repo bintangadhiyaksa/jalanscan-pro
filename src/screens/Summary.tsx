@@ -480,18 +480,31 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
                       STA {formatStationing(b.distanceM + off)}
                       {b.latitude != null && b.longitude != null && <> · <a href={osmLink(b.latitude, b.longitude)} target="_blank" rel="noreferrer" style={{ color: "var(--marka)" }}>{b.latitude.toFixed(5)}, {b.longitude.toFixed(5)}</a></>}
                     </div>
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, alignItems: "start" }}>
-                      {/* Kolom kiri: foto lubang, atau peta lokasi */}
-                      {url ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={url} alt={`lubang KM ${kmFromStart(b.distanceM)}`} style={{ width: "100%", borderRadius: 6, maxHeight: 150, objectFit: "cover" }} />
-                      ) : b.latitude != null && b.longitude != null ? (
-                        <MapThumb lat={b.latitude} lon={b.longitude} route={routeLL} />
-                      ) : (
-                        <div className="muted" style={{ fontSize: "0.72rem" }}>tanpa foto/GPS</div>
-                      )}
-                      {/* Kolom kanan: grafik tanda-tangan ±2 dtk */}
-                      <Svg html={bumpSignatureSvg(sig, { theme: DARK_THEME, height: 110 })} />
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, alignItems: "start" }}>
+                      {/* Foto HP */}
+                      <div>
+                        <div className="label" style={{ fontSize: "0.54rem", marginBottom: 3 }}>Foto HP</div>
+                        {url ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={url} alt={`lubang KM ${kmFromStart(b.distanceM)}`} style={{ width: "100%", borderRadius: 6, maxHeight: 130, objectFit: "cover" }} />
+                        ) : (
+                          <div className="muted" style={{ fontSize: "0.68rem" }}>tanpa foto</div>
+                        )}
+                      </div>
+                      {/* Screenshot peta lokasi */}
+                      <div>
+                        <div className="label" style={{ fontSize: "0.54rem", marginBottom: 3 }}>Peta lokasi</div>
+                        {b.latitude != null && b.longitude != null ? (
+                          <MapThumb lat={b.latitude} lon={b.longitude} route={routeLL} />
+                        ) : (
+                          <div className="muted" style={{ fontSize: "0.68rem" }}>tanpa GPS</div>
+                        )}
+                      </div>
+                      {/* Grafik guncangan ±2 dtk */}
+                      <div>
+                        <div className="label" style={{ fontSize: "0.54rem", marginBottom: 3 }}>Guncangan ±2s</div>
+                        <Svg html={bumpSignatureSvg(sig, { theme: DARK_THEME, height: 100 })} />
+                      </div>
                     </div>
                   </div>
                 );

@@ -7,7 +7,7 @@
  * fungsi biasa.
  */
 
-import type { ConditionClass, IriThresholds } from "@/lib/core/iri";
+import { classifyIri, type ConditionClass, type IriThresholds } from "@/lib/core/iri";
 
 export const CONDITION_HEX: Record<ConditionClass, string> = {
   baik: "#22a06b",
@@ -131,6 +131,57 @@ export function iriBarsSvg(
   </svg>`;
 }
 
+/**
+ * Histogram distribusi nilai IRI antar-seksi (berapa banyak seksi jatuh di tiap
+ * rentang IRI), tiap batang diwarnai menurut kelas kondisinya. Memberi gambaran
+ * sebaran mutu ruas secara statistik, bukan sekadar rata-rata.
+ */
+export function iriHistogramSvg(
+  values: readonly number[],
+  thresholds: IriThresholds,
+  opt: { width?: number; height?: number; theme?: SvgTheme; binWidth?: number } = {},
+): string {
+  const W = opt.width ?? 640;
+  const H = opt.height ?? 200;
+  const th = opt.theme ?? DARK_THEME;
+  if (values.length === 0) return emptySvg(W, H, th, "belum ada data seksi");
+
+  const binW = opt.binWidth ?? 1;
+  const maxV = Math.max(...values, thresholds.rusakRingan * 1.2, binW);
+  const nBins = Math.max(1, Math.ceil(maxV / binW));
+  const counts = new Array<number>(nBins).fill(0);
+  for (const v of values) counts[Math.min(nBins - 1, Math.max(0, Math.floor(v / binW)))]++;
+  const maxCount = Math.max(...counts, 1);
+
+  const padL = 26, padB = 22, padT = 10;
+  const plotW = W - padL - 8;
+  const plotH = H - padT - padB;
+  const bw = plotW / nBins;
+  const y0 = padT + plotH;
+
+  let bars = "";
+  for (let i = 0; i < nBins; i++) {
+    if (counts[i] === 0) continue;
+    const h = (counts[i] / maxCount) * plotH;
+    const x = padL + i * bw;
+    const center = (i + 0.5) * binW;
+    bars += `<rect x="${f(x + 1)}" y="${f(y0 - h)}" width="${f(bw - 2)}" height="${f(h)}" fill="${CONDITION_HEX[classifyIri(center, thresholds)]}"/>
+      <text x="${f(x + bw / 2)}" y="${f(y0 - h - 3)}" text-anchor="middle" font-family="monospace" font-size="9" fill="${th.text}">${counts[i]}</text>`;
+  }
+  // Label sumbu-x tiap 2 bin.
+  let xl = "";
+  for (let i = 0; i <= nBins; i += 2) {
+    xl += `<text x="${f(padL + i * bw)}" y="${H - 6}" text-anchor="middle" font-family="monospace" font-size="9" fill="${th.text}">${f(i * binW)}</text>`;
+  }
+
+  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;display:block">
+    <line x1="${padL}" y1="${f(y0)}" x2="${W - 8}" y2="${f(y0)}" stroke="${th.axis}" stroke-width="0.8"/>
+    ${bars}${xl}
+    <text x="4" y="${padT + 8}" font-family="monospace" font-size="9" fill="${th.text}">seksi</text>
+    <text x="${W - 8}" y="${H - 6}" text-anchor="end" font-family="monospace" font-size="9" fill="${th.text}">IRI m/km</text>
+  </svg>`;
+}
+
 /** Grafik kecil potongan profil satu segmen perhatian. */
 export function miniProfileSvg(
   sliceMm: readonly number[],
@@ -167,7 +218,13 @@ export function miniProfileSvg(
 export function routeSchematicSvg(
   points: readonly { lat: number; lon: number; distanceM: number }[],
   sections: readonly { startM: number; endM: number; condition: ConditionClass }[],
-  opt: { width?: number; height?: number; theme?: SvgTheme } = {},
+  opt: {
+    width?: number;
+    height?: number;
+    theme?: SvgTheme;
+    /** Titik kerusakan yang ditandai di atas rute (urgent = paling mencolok). */
+    markers?: readonly { lat: number; lon: number; urgent?: boolean }[];
+  } = {},
 ): string {
   const W = opt.width ?? 900;
   const H = opt.height ?? 300;
@@ -199,10 +256,25 @@ export function routeSchematicSvg(
     path += `<line x1="${px(i - 1)}" y1="${py(i - 1)}" x2="${px(i)}" y2="${py(i)}" stroke="${CONDITION_HEX[condAt(points[i].distanceM)]}" stroke-width="3.5" stroke-linecap="round"/>`;
   }
 
+  // Penanda kerusakan. Proyeksikan lat/lon marker ke bidang yang sama.
+  const mpx = (lon: number) => f(lon * cosLat * scale + offX);
+  const mpy = (lat: number) => f(-lat * scale + offY);
+  let marks = "";
+  for (const m of opt.markers ?? []) {
+    if (m.urgent) {
+      // Paling mencolok: bintang magenta bertepi putih → "butuh pembenahan".
+      const cx = Number(mpx(m.lon)), cy = Number(mpy(m.lat));
+      marks += `<circle cx="${cx}" cy="${cy}" r="8" fill="#ec008c" stroke="#fff" stroke-width="2"/><text x="${cx}" y="${cy + 3.5}" text-anchor="middle" font-family="monospace" font-size="10" font-weight="700" fill="#fff">!</text>`;
+    } else {
+      marks += `<circle cx="${mpx(m.lon)}" cy="${mpy(m.lat)}" r="3.5" fill="#111" stroke="#fff" stroke-width="1"/>`;
+    }
+  }
+
   return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;display:block;background:${th.axis}22">
     ${path}
     <circle cx="${px(0)}" cy="${py(0)}" r="5" fill="${th.text}"/>
     <circle cx="${px(points.length - 1)}" cy="${py(points.length - 1)}" r="5" fill="#d23b2e"/>
+    ${marks}
   </svg>`;
 }
 

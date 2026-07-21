@@ -20,6 +20,7 @@ import { BUMP_LABEL, type BumpEvent } from "@/lib/core/bumps";
 import {
   deviationGraphSvg,
   iriBarsSvg,
+  iriHistogramSvg,
   miniProfileSvg,
   routeSchematicSvg,
   locationThumbSvg,
@@ -460,16 +461,21 @@ function reportHtml(
     .map((bp) => {
       const photo = photoForBump(bp.id, bp.distanceM);
       const sig = bumpSignatureSvg(bumpSignatureSeries(b.samples, bp.timestamp, 2), { theme: th, height: 150 });
-      const mapImg = bp.latitude != null && bp.longitude != null
-        ? `<a href="${osmLink(bp.latitude, bp.longitude)}"><img class="cphoto" src="${staticMapUrl(bp.latitude, bp.longitude, { w: 360, h: 220 })}" alt="lokasi" onerror="this.style.display='none'"/></a>`
-        : "";
-      const coord = bp.latitude != null && bp.longitude != null ? `${bp.latitude.toFixed(5)}, ${bp.longitude.toFixed(5)}` : "-";
-      return `<div class="concern">
-        <div class="chead"><b style="color:${bp.severity === "berat" ? "#d23b2e" : "#e0641f"}">${BUMP_LABEL[bp.severity]}</b> · KM ${(bp.distanceM / 1000).toFixed(2)} dari start
+      const hasGps = bp.latitude != null && bp.longitude != null;
+      const photoCell = photo
+        ? `<img class="cphoto" src="${photo}" alt="foto lubang HP"/>`
+        : `<div class="cphoto noimg">tanpa foto HP</div>`;
+      const mapCell = hasGps
+        ? `<a href="${osmLink(bp.latitude as number, bp.longitude as number)}"><img class="cphoto" src="${staticMapUrl(bp.latitude as number, bp.longitude as number, { w: 360, h: 220 })}" alt="screenshot peta lokasi" onerror="this.parentNode.innerHTML='peta gagal dimuat'"/></a>`
+        : `<div class="cphoto noimg">tanpa GPS</div>`;
+      const coord = hasGps ? `${(bp.latitude as number).toFixed(5)}, ${(bp.longitude as number).toFixed(5)}` : "-";
+      return `<div class="concern${bp.severity === "berat" ? " urgent" : ""}">
+        <div class="chead"><b style="color:${bp.severity === "berat" ? "#ec008c" : "#e0641f"}">${bp.severity === "berat" ? "⚠ " : ""}${BUMP_LABEL[bp.severity]}${bp.severity === "berat" ? " — perlu pembenahan" : ""}</b> · KM ${(bp.distanceM / 1000).toFixed(2)} dari start
           <span class="muted">STA ${formatStationing(bp.distanceM + off)} · ${bp.normalizedG.toFixed(2)} g · ${bp.speedKmh.toFixed(0)} km/j · ${coord}</span></div>
-        <div class="cbody">
-          ${photo ? `<img class="cphoto" src="${photo}" alt="foto lubang"/>` : mapImg || `<div class="cphoto noimg">tanpa foto</div>`}
-          <div class="cprofile">${sig}</div>
+        <div class="cbody3">
+          <figure class="cell"><figcaption>Foto HP (rewind)</figcaption>${photoCell}</figure>
+          <figure class="cell"><figcaption>Screenshot peta</figcaption>${mapCell}</figure>
+          <figure class="cell"><figcaption>Guncangan ±2 dtk</figcaption>${sig}</figure>
         </div>
       </div>`;
     })
@@ -483,10 +489,15 @@ function reportHtml(
     : "";
 
   const routePts = b.track.map((p) => ({ lat: p.latitude, lon: p.longitude, distanceM: p.distanceM }));
-  const route = routeSchematicSvg(routePts, a.sections, { theme: th, height: 280 });
+  // Penanda kerusakan di peta rute: lubang berat = paling mencolok (butuh pembenahan).
+  const routeMarkers = b.bumps
+    .filter((bp) => bp.latitude != null && bp.longitude != null)
+    .map((bp) => ({ lat: bp.latitude as number, lon: bp.longitude as number, urgent: bp.severity === "berat" }));
+  const route = routeSchematicSvg(routePts, a.sections, { theme: th, height: 280, markers: routeMarkers });
   const deviation = deviationGraphSvg(a.profileMm, a.sections, a.spacingM, { theme: th, height: 190 });
   const fineBars = iriBarsSvg(a.fineSegments, project.thresholds, { theme: th, height: 170 });
   const sectionBars = iriBarsSvg(a.sections, project.thresholds, { theme: th, height: 150 });
+  const histogram = iriHistogramSvg(a.sections.map((s) => s.iri), project.thresholds, { theme: th, height: 180 });
   const vehicle = vehicleDiagramSvg(b.mount ?? DEFAULT_MOUNT, { theme: th });
 
   // Peta lokasi statik ruas (gambar peta asli, pusat = titik tengah rute).
@@ -573,14 +584,19 @@ table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{border:1px soli
 .concern{border:1px solid var(--line);border-radius:8px;padding:.7rem;margin:.7rem 0;break-inside:avoid}
 .chead{font-size:.95rem}.cmeta{color:#d23b2e;font-size:.85rem;margin:.2rem 0 .5rem}
 .cbody{display:grid;grid-template-columns:1fr 1fr;gap:.7rem;align-items:center}
+.cbody3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:.7rem;align-items:start}
+.cell{margin:0}.cell figcaption{font:600 .66rem/1.4 monospace;color:var(--muted);margin-bottom:.25rem;text-transform:uppercase;letter-spacing:.05em}
+.concern.urgent{border-color:#ec008c;box-shadow:0 0 0 2px #ec008c22}
 .cphoto{width:100%;border-radius:6px;max-height:230px;object-fit:cover}
 .mapimg{width:100%;border-radius:6px;display:block;border:1px solid var(--line)}
+.legend{display:flex;flex-wrap:wrap;gap:.6rem;font-size:.74rem;color:var(--muted);margin-top:.5rem}
+.legend span{display:inline-flex;align-items:center;gap:.3rem}.legend i{width:12px;height:12px;border-radius:3px;display:inline-block}
 .cphoto.noimg{display:grid;place-items:center;background:var(--panel);color:var(--muted);height:120px}
 .kmgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(9rem,1fr));gap:.6rem}
 .kmgrid figure{margin:0}.kmgrid img{width:100%;border-radius:6px;display:block}.kmgrid figcaption{font:600 .7rem/1.4 monospace;color:var(--muted);margin-top:.2rem}
 .foot{margin-top:2rem;padding-top:1rem;border-top:1px solid var(--line);color:var(--muted);font-size:.78rem}
 @media print{.wrap{max-width:none}.concern{break-inside:avoid}}
-@media (max-width:640px){.two,.cbody{grid-template-columns:1fr}}
+@media (max-width:640px){.two,.cbody,.cbody3{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
 <span class="plate">JalanScan Pro</span>
 <h1>Laporan IRI — ${esc(project.roadName)}</h1>
@@ -615,7 +631,15 @@ table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{border:1px soli
 </div>
 
 <div class="two" style="margin-top:1rem">
-  <div class="card"><h3>Peta rute (skematik, per kondisi)</h3>${route}${routeMapImg ? `<div style="margin-top:.5rem">${routeMapImg}</div>` : ""}</div>
+  <div class="card"><h3>Peta rute — jejak lewat, warna per keparahan</h3>${route}
+    <div class="legend">
+      <span><i style="background:${CONDITION_HEX.baik}"></i>Baik</span>
+      <span><i style="background:${CONDITION_HEX.sedang}"></i>Sedang</span>
+      <span><i style="background:${CONDITION_HEX.rusak_ringan}"></i>Rusak ringan</span>
+      <span><i style="background:${CONDITION_HEX.rusak_berat}"></i>Rusak berat</span>
+      <span><i style="background:#ec008c;border-radius:50%"></i>⚠ Lubang berat (perlu pembenahan)</span>
+    </div>
+    ${routeMapImg ? `<div style="margin-top:.6rem"><h3 style="margin:.2rem 0 .4rem">Screenshot peta lokasi ruas</h3>${routeMapImg}</div>` : ""}</div>
   <div class="card"><h3>Deviasi profil sepanjang rute (mm)</h3>${deviation}</div>
 </div>
 
@@ -636,6 +660,10 @@ table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{border:1px soli
 <div class="card">${fineBars}</div>
 <h2>IRI per seksi 100 m</h2>
 <div class="card">${sectionBars}</div>
+
+<h2>Distribusi statistik IRI antar-seksi</h2>
+<div class="card">${histogram}
+  <p class="muted" style="margin:.4rem 0 0;font-size:.78rem">Jumlah seksi 100 m pada tiap rentang IRI, diwarnai per kelas kondisi. Melihat sebaran mutu, bukan hanya rata-rata.</p></div>
 
 ${perKmSection}
 
