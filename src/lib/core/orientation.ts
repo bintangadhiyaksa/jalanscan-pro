@@ -282,6 +282,37 @@ export function toVehicleFrame(raw: Vec3, cal: MountCalibration): Vec3 {
 }
 
 /**
+ * Sudut kemiringan kendaraan relatif bidang datar, dihitung dari percepatan
+ * statik (estimasi gravitasi) yang SUDAH berada di kerangka kendaraan
+ * [x maju, y kiri, z atas]. Saat kendaraan benar-benar datar gravitasi menunjuk
+ * lurus ke +z, sehingga roll = pitch = 0 — inilah "titik nol" yang seharusnya
+ * terbaca sesaat setelah kalibrasi. Menanjak/menurun memberi pitch (hidung naik
+ * positif), memiring ke kanan memberi roll positif.
+ */
+export function levelAnglesFromGravity(gVehicle: Vec3): { roll: number; pitch: number } {
+  const deg = 180 / Math.PI;
+  const pitch = Math.atan2(-gVehicle.x, Math.hypot(gVehicle.y, gVehicle.z)) * deg;
+  const roll = Math.atan2(-gVehicle.y, gVehicle.z) * deg;
+  return { roll, pitch };
+}
+
+/**
+ * Sudut kemiringan ponsel apa adanya terhadap gravitasi (bukan kerangka
+ * kendaraan). Dipakai saat kalibrasi untuk menampilkan angka roll/pitch yang
+ * bergerak sebelum matriks pemasangan tersusun, agar operator tahu ponsel sudah
+ * mantap. `flat` = kemiringan total dari posisi tegak lurus gravitasi.
+ */
+export function phoneTiltAngles(accel: Vec3): { roll: number; pitch: number; flat: number } {
+  const deg = 180 / Math.PI;
+  const { x, y, z } = accel;
+  const pitch = Math.atan2(-y, Math.hypot(x, z)) * deg;
+  const roll = Math.atan2(x, z) * deg;
+  const g = Math.hypot(x, y, z) || 1;
+  const flat = Math.acos(Math.max(-1, Math.min(1, z / g))) * deg;
+  return { roll, pitch, flat };
+}
+
+/**
  * Seberapa jauh orientasi sekarang menyimpang dari saat kalibrasi, derajat.
  * Lompatan besar berarti ponsel tersenggol atau lepas dari dudukan, dan
  * kalibrasi harus dinyatakan kedaluwarsa.

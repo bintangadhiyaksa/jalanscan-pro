@@ -87,6 +87,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!settings) {
       settings = defaultSettings(identity.key);
       await dbSaveSettings(vault, settings);
+    } else {
+      // Gabungkan default untuk field yang ditambahkan setelah setelan lama dibuat
+      // (mis. geometri kamera), agar setelan lama tidak kehilangan field baru.
+      settings = { ...defaultSettings(identity.key), ...settings };
     }
     const calibration = (await latestCalibration(vault, identity.key)) ?? null;
 

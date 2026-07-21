@@ -20,7 +20,7 @@ import type {
 } from "./types";
 
 const DB_NAME = "jalanscan";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 type IdentityRecord = Identity & { saltB64: string; verifier: string };
 interface SealedEnvelope {
@@ -69,6 +69,10 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains("settings")) {
         db.createObjectStore("settings", { keyPath: "operatorKey" });
+      }
+      // v2: video mentah per sesi (gumpalan tersegel + MIME tak rahasia).
+      if (!db.objectStoreNames.contains("sessionVideos")) {
+        db.createObjectStore("sessionVideos", { keyPath: "sessionId" });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -243,6 +247,7 @@ export async function deleteSession(sessionId: string): Promise<void> {
   await tx("sessions", "readwrite", (s) => s.delete(sessionId));
   await tx("samples", "readwrite", (s) => s.delete(sessionId));
   await tx("bumps", "readwrite", (s) => s.delete(sessionId));
+  await tx("sessionVideos", "readwrite", (s) => s.delete(sessionId)).catch(() => {});
   const photos = await txIndexAll<SealedEnvelope>("photos", "sessionId", sessionId);
   await Promise.all(
     photos.map(async (p) => {
@@ -276,6 +281,30 @@ export async function listPhotos(vault: Vault, sessionId: string): Promise<Photo
 export async function getPhotoBytes(vault: Vault, id: string): Promise<Uint8Array | null> {
   const rec = await tx<{ blob: string } | undefined>("photoBlobs", "readonly", (s) => s.get(id));
   return rec ? vault.openBytes(rec.blob) : null;
+}
+
+/* -------------------------------- video ---------------------------------- */
+
+export async function saveSessionVideo(
+  vault: Vault,
+  sessionId: string,
+  bytes: Uint8Array,
+  mime: string,
+): Promise<void> {
+  const blob = await vault.sealBytes(bytes);
+  await tx("sessionVideos", "readwrite", (s) => s.put({ sessionId, blob, mime }));
+}
+
+export async function getSessionVideo(
+  vault: Vault,
+  sessionId: string,
+): Promise<{ bytes: Uint8Array; mime: string } | null> {
+  const rec = await tx<{ blob: string; mime: string } | undefined>("sessionVideos", "readonly", (s) =>
+    s.get(sessionId),
+  );
+  if (!rec) return null;
+  const bytes = await vault.openBytes(rec.blob);
+  return bytes ? { bytes, mime: rec.mime } : null;
 }
 
 /* ----------------------------- kalibrasi --------------------------------- */

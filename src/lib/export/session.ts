@@ -22,13 +22,14 @@ import {
   iriBarsSvg,
   miniProfileSvg,
   routeSchematicSvg,
+  locationThumbSvg,
   CONDITION_HEX,
   LIGHT_THEME,
 } from "@/lib/report/charts";
 import type { Vault } from "@/lib/store/crypto";
 import type { Project, SessionMeta, Sample, PhotoMeta } from "@/lib/store/types";
 import type { SessionAnalysis } from "@/lib/recording/analysis";
-import { getPhotoBytes } from "@/lib/store/db";
+import { getPhotoBytes, getSessionVideo } from "@/lib/store/db";
 
 export interface SessionBundle {
   meta: SessionMeta;
@@ -64,7 +65,14 @@ function csv(rows: unknown[][]): string {
 }
 
 export function sessionFolderName(meta: SessionMeta): string {
-  return `Jalur ${meta.arah} - Lajur ${meta.lajur} - ${dateStamp(meta.startedAt)}`;
+  return `arah ${meta.arah} - lajur ${meta.lajur} - ${dateStamp(meta.startedAt)}`.toLowerCase();
+}
+
+/** Ekstensi berkas video dari tipe MIME. */
+function videoExt(mime: string): string {
+  if (mime.includes("mp4")) return "mp4";
+  if (mime.includes("webm")) return "webm";
+  return "bin";
 }
 
 /* --------------------------------- CSV ---------------------------------- */
@@ -99,13 +107,29 @@ function sectionsCsv(a: SessionAnalysis, staOffset: number): string {
 
 function bumpsCsv(bumps: BumpEvent[], staOffset: number): string {
   const rows: unknown[][] = [
-    ["id", "waktu_iso", "sta", "jarak_m", "keparahan", "puncak_g", "ternormal_g", "kecepatan_kmj", "lat", "lon"],
+    ["id", "waktu_iso", "km_dari_start", "sta", "jarak_m", "keparahan", "puncak_g", "ternormal_g", "kecepatan_kmj", "lat", "lon"],
   ];
   for (const b of bumps) {
     rows.push([
-      b.id, iso(b.timestamp), formatStationing(b.distanceM + staOffset), b.distanceM.toFixed(1),
+      b.id, iso(b.timestamp), (b.distanceM / 1000).toFixed(3), formatStationing(b.distanceM + staOffset), b.distanceM.toFixed(1),
       BUMP_LABEL[b.severity], b.peakG.toFixed(3), b.normalizedG.toFixed(3), b.speedKmh.toFixed(1),
       b.latitude?.toFixed(6) ?? "", b.longitude?.toFixed(6) ?? "",
+    ]);
+  }
+  return csv(rows);
+}
+
+function photosCsv(photos: PhotoMeta[], staOffset: number): string {
+  const rows: unknown[][] = [
+    ["id", "jenis", "km_dari_start", "sta", "lat", "lon", "kecepatan_kmj", "keparahan", "mundur_dtk", "berkas"],
+  ];
+  for (const p of photos) {
+    const folder = p.kind === "kilometer" ? "foto/kilometer" : "foto/lubang";
+    const name = p.kind === "kilometer" ? `km_${formatStationing(p.distanceM + staOffset).replace("+", "_")}.jpg` : `lubang_${p.bumpId ?? p.id}.jpg`;
+    rows.push([
+      p.id, p.kind, (p.distanceM / 1000).toFixed(3), formatStationing(p.distanceM + staOffset),
+      p.lat?.toFixed(6) ?? "", p.lon?.toFixed(6) ?? "", p.speedKmh.toFixed(1),
+      p.severity ?? "", p.leadTime != null ? p.leadTime.toFixed(2) : "", `${folder}/${name}`,
     ]);
   }
   return csv(rows);
@@ -165,6 +189,9 @@ function buildWorkbook(project: Project, b: SessionBundle): Blob {
     [{ v: "IRI ruas (m/km)", s: "header" }, num(a.iri)],
     [{ v: "Kondisi", s: "header" }, { v: CONDITION_LABEL[a.condition] }],
     [{ v: "Panjang (m)", s: "header" }, num(a.lengthM)],
+    [{ v: "Naik-turun rata (cm/m)", s: "header" }, num(a.cmPerMeter)],
+    [{ v: "Total naik-turun (m)", s: "header" }, num(a.totalDeviationMm / 1000)],
+    [{ v: "Per total km (m/km)", s: "header" }, num(a.mPerKm)],
     [{ v: "Kecepatan rata (km/j)", s: "header" }, num(a.meanSpeedKmh)],
     [{ v: "Data sah (%)", s: "header" }, num(a.validPercent)],
     [{ v: "Guncangan", s: "header" }, { v: b.bumps.length, s: "int" }],
@@ -272,16 +299,22 @@ function reportHtml(
     )
     .join("");
 
+  const routeLL = b.track.map((p) => ({ lat: p.latitude, lon: p.longitude }));
   const concerns = a.concerns
     .map((c) => {
       const photo = concernPhotos[`${c.rank}`];
+      const midKm = ((c.startM + c.endM) / 2 / 1000).toFixed(2);
+      const coord = c.midLat != null && c.midLon != null ? `${c.midLat.toFixed(5)}, ${c.midLon.toFixed(5)}` : "";
+      const thumb = c.midLat != null && c.midLon != null && routeLL.length > 1
+        ? locationThumbSvg(routeLL, { lat: c.midLat, lon: c.midLon }, { theme: th, height: 150 })
+        : "";
       return `<div class="concern">
         <div class="chead">#${c.rank} <b style="color:${CONDITION_HEX[c.condition]}">IRI ${c.iri.toFixed(2)} m/km</b>
-          <span class="muted">${formatStationing(c.startM + off)}–${formatStationing(c.endM + off)} · ${c.meanSpeedKmh.toFixed(0)} km/j · ${CONDITION_LABEL[c.condition]}</span></div>
-        <div class="cmeta">Ʃ|Δ|: <b>${c.sumAbsDevMm.toFixed(1)} mm</b> &nbsp; Peak: <b>${c.peakDevMm.toFixed(1)} mm</b></div>
+          <span class="muted">KM ${midKm} dari start · STA ${formatStationing(c.startM + off)}–${formatStationing(c.endM + off)} · ${c.meanSpeedKmh.toFixed(0)} km/j · ${CONDITION_LABEL[c.condition]}</span></div>
+        <div class="cmeta">Ʃ|Δ|: <b>${c.sumAbsDevMm.toFixed(1)} mm</b> &nbsp; Peak: <b>${c.peakDevMm.toFixed(1)} mm</b>${coord ? ` &nbsp; <span class="muted">${coord}</span>` : ""}</div>
         <div class="cbody">
+          ${photo ? `<img class="cphoto" src="${photo}" alt="foto lubang #${c.rank}"/>` : thumb ? `<div class="cphoto">${thumb}</div>` : `<div class="cphoto noimg">tanpa foto</div>`}
           <div class="cprofile">${miniProfileSvg(c.profileSliceMm, { theme: th })}</div>
-          ${photo ? `<img class="cphoto" src="${photo}" alt="foto lubang #${c.rank}"/>` : `<div class="cphoto noimg">tanpa foto</div>`}
         </div>
       </div>`;
     })
@@ -337,6 +370,8 @@ table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{border:1px soli
   <div><span class="u">Panjang</span><b>${(a.lengthM / 1000).toFixed(2)}</b>km</div>
   <div><span class="u">Kecepatan rata</span><b>${a.meanSpeedKmh.toFixed(0)}</b>km/j</div>
   <div><span class="u">Data sah</span><b>${a.validPercent.toFixed(0)}</b>%</div>
+  <div><span class="u">Naik-turun</span><b>${a.cmPerMeter.toFixed(2)}</b>cm/m</div>
+  <div><span class="u">Total naik-turun</span><b>${(a.totalDeviationMm / 1000).toFixed(2)}</b>m · ${a.mPerKm.toFixed(2)} m/km</div>
   <div><span class="u">Guncangan</span><b>${b.bumps.length}</b>${a.lengthM > 0 ? `${((b.bumps.length / a.lengthM) * 1000).toFixed(1)}/km` : ""}</div>
   <div><span class="u">Foto</span><b>${b.photos.length}</b>lubang ${b.photos.filter((p) => p.kind === "anomali").length} · km ${b.photos.filter((p) => p.kind === "kilometer").length}</div>
 </div>
@@ -437,6 +472,7 @@ export async function buildSessionZip(
     { path: `${folder}/sampel_mentah.csv`, data: samplesCsv(bundle.samples, staOffset) },
     { path: `${folder}/seksi_iri.csv`, data: sectionsCsv(bundle.analysis, staOffset) },
     { path: `${folder}/anomali.csv`, data: bumpsCsv(bundle.bumps, staOffset) },
+    { path: `${folder}/foto_lokasi.csv`, data: photosCsv(bundle.photos, staOffset) },
     {
       path: `${folder}/rute.geojson`,
       data: JSON.stringify(
@@ -455,6 +491,12 @@ export async function buildSessionZip(
   // Excel (biner) — dibangun lalu ditambahkan sebagai byte.
   const xlsxBytes = new Uint8Array(await buildWorkbook(project, bundle).arrayBuffer());
   files.push({ path: `${folder}/laporan.xlsx`, data: xlsxBytes });
+
+  // Video mentah (bila direkam) — disertakan apa adanya.
+  const video = await getSessionVideo(vault, bundle.meta.id).catch(() => null);
+  if (video) {
+    files.push({ path: `${folder}/video.${videoExt(video.mime)}`, data: video.bytes });
+  }
 
   // Manifest: sidik SHA-256 tiap berkas.
   const manifestEntries: Array<{ path: string; sha256: string; bytes: number }> = [];

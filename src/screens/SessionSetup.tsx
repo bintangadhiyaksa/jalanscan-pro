@@ -8,19 +8,21 @@ import { Field, TopBar, Segmented } from "@/components/ui";
 import type { Nav } from "./nav";
 
 /** Urutan pass yang disarankan agar tiap kombinasi jalur×lajur tertutup. */
-const COMBOS: { arah: Arah; lajur: string; label: string }[] = [
-  { arah: "A", lajur: "1", label: "Jalur A · Lajur 1" },
-  { arah: "A", lajur: "2", label: "Jalur A · Lajur 2" },
-  { arah: "B", lajur: "1", label: "Jalur B · Lajur 1" },
-  { arah: "B", lajur: "2", label: "Jalur B · Lajur 2" },
+const COMBOS: { arah: Arah; lajur: string }[] = [
+  { arah: "A", lajur: "kiri" },
+  { arah: "A", lajur: "kanan" },
+  { arah: "B", lajur: "kiri" },
+  { arah: "B", lajur: "kanan" },
 ];
+
+const LANES = ["kiri", "tengah", "kanan"];
 
 export function SessionSetup({ nav, projectId }: { nav: Nav; projectId: string }) {
   const { vault, calibration } = useApp();
   const [project, setProject] = useState<Project | null>(null);
   const [sessions, setSessions] = useState<SessionMeta[]>([]);
   const [arah, setArah] = useState<Arah>("A");
-  const [lajur, setLajur] = useState("1");
+  const [lajur, setLajur] = useState("kiri");
 
   useEffect(() => {
     if (!vault) return;
@@ -29,6 +31,12 @@ export function SessionSetup({ nav, projectId }: { nav: Nav; projectId: string }
   }, [vault, projectId]);
 
   const doneCombos = new Set(sessions.map((s) => `${s.arah}-${s.lajur}`));
+
+  const o = project?.origin;
+  const d = project?.destination;
+  const dirLabel = (a: Arah) =>
+    o && d ? (a === "A" ? `${o} → ${d}` : `${d} → ${o}`) : `Jalur ${a}`;
+  const comboLabel = (c: { arah: Arah; lajur: string }) => `${dirLabel(c.arah)} · ${c.lajur}`;
 
   const startRecording = () => {
     if (!calibration) {
@@ -51,20 +59,25 @@ export function SessionSetup({ nav, projectId }: { nav: Nav; projectId: string }
           )}
 
           <div className="field">
-            <span className="label">Jalur (arah)</span>
+            <span className="label">Arah</span>
             <Segmented
               value={arah}
               onChange={setArah}
               options={[
-                { value: "A" as Arah, label: "Jalur A" },
-                { value: "B" as Arah, label: "Jalur B" },
+                { value: "A" as Arah, label: dirLabel("A") },
+                { value: "B" as Arah, label: dirLabel("B") },
               ]}
             />
           </div>
 
-          <Field label="Lajur">
-            <input className="input" value={lajur} onChange={(e) => setLajur(e.target.value.replace(/[^0-9A-Za-z]/g, ""))} placeholder="1" />
-          </Field>
+          <div className="field">
+            <span className="label">Lajur</span>
+            <Segmented
+              value={lajur}
+              onChange={setLajur}
+              options={LANES.map((l) => ({ value: l, label: l }))}
+            />
+          </div>
 
           {/* Matriks kombinasi jalur×lajur */}
           <div className="card card-pad">
@@ -75,7 +88,7 @@ export function SessionSetup({ nav, projectId }: { nav: Nav; projectId: string }
                 const active = c.arah === arah && c.lajur === lajur;
                 return (
                   <button
-                    key={c.label}
+                    key={`${c.arah}-${c.lajur}`}
                     className="card"
                     onClick={() => {
                       setArah(c.arah);
@@ -92,7 +105,7 @@ export function SessionSetup({ nav, projectId }: { nav: Nav; projectId: string }
                   >
                     <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.82rem", fontWeight: 550 }}>
                       <span className={`dot ${done ? "ok" : "off"}`} />
-                      {c.label}
+                      {comboLabel(c)}
                     </div>
                     <div className="muted" style={{ fontSize: "0.72rem", marginTop: 2 }}>
                       {done ? "selesai" : "belum"}
@@ -114,7 +127,7 @@ export function SessionSetup({ nav, projectId }: { nav: Nav; projectId: string }
           </div>
 
           <button className="btn btn-primary btn-block btn-lg" onClick={startRecording}>
-            {calibration ? `Rekam Jalur ${arah} · Lajur ${lajur}` : "Kalibrasi lalu rekam"}
+            {calibration ? `Rekam ${dirLabel(arah)} · lajur ${lajur}` : "Kalibrasi lalu rekam"}
           </button>
         </div>
       </div>

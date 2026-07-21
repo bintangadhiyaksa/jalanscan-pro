@@ -9,6 +9,8 @@ import {
   rotateByQuat,
   solveMountRotation,
   toVehicleFrame,
+  levelAnglesFromGravity,
+  phoneTiltAngles,
   type MountCalibration,
   type Vec3,
 } from "../orientation";
@@ -162,6 +164,31 @@ describe("pemindahan ke kerangka kendaraan", () => {
     expect(out.x).toBeCloseTo(0, 10);
     expect(out.y).toBeCloseTo(0, 10);
     expect(out.z).toBeCloseTo(GRAVITY, 10);
+  });
+});
+
+describe("sudut ter-nol-kan (titik nol kalibrasi)", () => {
+  it("membaca nol saat kendaraan datar (gravitasi lurus ke atas)", () => {
+    const a = levelAnglesFromGravity({ x: 0, y: 0, z: GRAVITY });
+    expect(a.pitch).toBeCloseTo(0, 6);
+    expect(a.roll).toBeCloseTo(0, 6);
+  });
+
+  it("hidung naik memberi pitch positif", () => {
+    // Menanjak 10°: gravitasi condong ke −x sebesar sin(10°).
+    const g = { x: -GRAVITY * Math.sin((10 * Math.PI) / 180), y: 0, z: GRAVITY * Math.cos((10 * Math.PI) / 180) };
+    expect(levelAnglesFromGravity(g).pitch).toBeCloseTo(10, 4);
+  });
+
+  it("miring ke kanan memberi roll positif", () => {
+    const g = { x: 0, y: -GRAVITY * Math.sin((7 * Math.PI) / 180), z: GRAVITY * Math.cos((7 * Math.PI) / 180) };
+    expect(levelAnglesFromGravity(g).roll).toBeCloseTo(7, 4);
+  });
+
+  it("phoneTiltAngles: ponsel tegak lurus gravitasi = kemiringan 90°", () => {
+    // Ponsel berdiri: gravitasi sepanjang −y (layar menghadap depan).
+    const t = phoneTiltAngles({ x: 0, y: -GRAVITY, z: 0 });
+    expect(t.flat).toBeCloseTo(90, 4);
   });
 });
 

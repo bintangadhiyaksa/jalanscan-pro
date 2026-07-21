@@ -10,6 +10,7 @@ import type { IriThresholds } from "@/lib/core/iri";
 import type { BumpThresholds } from "@/lib/core/bumps";
 import type { SpeedPolicy } from "@/lib/core/speed";
 import type { MountCalibration } from "@/lib/core/orientation";
+import type { MountGeometry } from "@/lib/core/geometry";
 import type { EIriCalibration } from "@/lib/core/iri";
 
 /** Identitas operator. Untuk sekarang lokal; kelak dapat ditautkan ke akun Google. */
@@ -30,8 +31,12 @@ export type Lajur = string;
 export interface Project {
   id: string;
   name: string;
-  /** Nama ruas atau jalan, mis. "Tol Semarang–Batang". */
+  /** Nama ruas atau jalan, mis. "lebani - bunder". Selalu huruf kecil. */
   roadName: string;
+  /** Titik awal ruas (huruf kecil), mis. "lebani". Untuk arah A→B. */
+  origin?: string;
+  /** Titik akhir ruas (huruf kecil), mis. "bunder". */
+  destination?: string;
   operatorKey: string;
   createdAt: number;
   updatedAt: number;
@@ -73,6 +78,8 @@ export interface SessionMeta {
   fixQuality: string;
   device: DeviceInfo;
   calibrationId?: string;
+  /** Tipe MIME video mentah bila direkam (mis. "video/webm"); jika tidak, absen. */
+  videoMime?: string;
   /** Sidik ringkas terverifikasi, dari manifest bertanda tangan. */
   digest?: string;
 }
@@ -149,6 +156,8 @@ export interface AppSettings {
   concernCount: number;
   /** Koefisien kalibrasi IRI baku untuk proyek baru. */
   iriCoefficient: number;
+  /** Geometri kamera/kendaraan untuk perencanaan foto anomali (rewind). */
+  mount: MountGeometry;
   /** Nyalakan peringatan getar/nada saat kecepatan menyimpang. */
   hapticWarnings: boolean;
   /**

@@ -30,10 +30,29 @@ export interface CameraController {
   stop(): void;
   readonly simulated: boolean;
   attachVideo?(el: HTMLVideoElement): void;
+  /** Menghentikan perekaman video (bila aktif) dan mengembalikan berkasnya. */
+  stopVideo?(): Promise<{ bytes: Uint8Array; mime: string } | null>;
+}
+
+/** Memilih tipe video yang didukung peramban; null bila MediaRecorder tak ada. */
+function pickVideoMime(): string | null {
+  if (typeof MediaRecorder === "undefined") return null;
+  const cands = ["video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
+  for (const c of cands) {
+    try {
+      if (MediaRecorder.isTypeSupported(c)) return c;
+    } catch {
+      /* lanjut */
+    }
+  }
+  return null;
 }
 
 /** Kamera perangkat sungguhan: memasang aliran ke elemen video dan mencuplik bingkai. */
-export async function startCamera(windowSeconds: number): Promise<CameraController> {
+export async function startCamera(
+  windowSeconds: number,
+  opts: { recordVideo?: boolean } = {},
+): Promise<CameraController> {
   const buffer = new RollingFrameBuffer(windowSeconds);
 
   const stream = await navigator.mediaDevices.getUserMedia({
@@ -46,6 +65,22 @@ export async function startCamera(windowSeconds: number): Promise<CameraControll
   video.muted = true;
   video.playsInline = true;
   await video.play().catch(() => undefined);
+
+  // Perekaman video mentah opsional (beriringan dengan cuplikan bingkai).
+  let recorder: MediaRecorder | null = null;
+  const chunks: BlobPart[] = [];
+  const videoMime = opts.recordVideo ? pickVideoMime() : null;
+  if (videoMime) {
+    try {
+      recorder = new MediaRecorder(stream, { mimeType: videoMime });
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+      recorder.start(1000); // kumpulkan potongan tiap detik agar aman jika terputus
+    } catch {
+      recorder = null; // tak didukung — tetap jalan tanpa video
+    }
+  }
 
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d")!;
@@ -81,8 +116,37 @@ export async function startCamera(windowSeconds: number): Promise<CameraControll
       el.playsInline = true;
       el.play().catch(() => undefined);
     },
+    async stopVideo() {
+      if (!recorder || !videoMime) return null;
+      const rec = recorder;
+      recorder = null;
+      if (rec.state === "inactive") {
+        if (chunks.length === 0) return null;
+        const blob = new Blob(chunks, { type: videoMime });
+        return { bytes: new Uint8Array(await blob.arrayBuffer()), mime: videoMime };
+      }
+      return new Promise((resolve) => {
+        rec.onstop = async () => {
+          if (chunks.length === 0) return resolve(null);
+          const blob = new Blob(chunks, { type: videoMime });
+          resolve({ bytes: new Uint8Array(await blob.arrayBuffer()), mime: videoMime });
+        };
+        try {
+          rec.stop();
+        } catch {
+          resolve(null);
+        }
+      });
+    },
     stop() {
       stopped = true;
+      if (recorder && recorder.state !== "inactive") {
+        try {
+          recorder.stop();
+        } catch {
+          /* abaikan */
+        }
+      }
       stream.getTracks().forEach((t) => t.stop());
       if (attached) attached.srcObject = null;
     },

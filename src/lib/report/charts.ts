@@ -206,6 +206,48 @@ export function routeSchematicSvg(
   </svg>`;
 }
 
+/**
+ * Peta lokasi mini: seluruh rute digambar samar, satu titik ditandai — dipakai
+ * sebagai "screenshot lokasi di peta" tiap bump/anomali, on-device tanpa kunci.
+ */
+export function locationThumbSvg(
+  points: readonly { lat: number; lon: number }[],
+  marker: { lat: number; lon: number },
+  opt: { width?: number; height?: number; theme?: SvgTheme } = {},
+): string {
+  const W = opt.width ?? 300;
+  const H = opt.height ?? 200;
+  const th = opt.theme ?? DARK_THEME;
+  if (points.length < 2) return emptySvg(W, H, th, "lokasi belum ada GPS");
+
+  const all = [...points, marker];
+  const lat0 = all.reduce((a, p) => a + p.lat, 0) / all.length;
+  const cosLat = Math.cos((lat0 * Math.PI) / 180);
+  const xs = all.map((p) => p.lon * cosLat);
+  const ys = all.map((p) => -p.lat);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const spanX = maxX - minX || 1e-6;
+  const spanY = maxY - minY || 1e-6;
+  const pad = 16;
+  const scale = Math.min((W - pad * 2) / spanX, (H - pad * 2) / spanY);
+  const offX = (W - spanX * scale) / 2 - minX * scale;
+  const offY = (H - spanY * scale) / 2 - minY * scale;
+  const px = (i: number) => f(xs[i] * scale + offX);
+  const py = (i: number) => f(ys[i] * scale + offY);
+
+  let path = "";
+  for (let i = 1; i < points.length; i++) {
+    path += `<line x1="${px(i - 1)}" y1="${py(i - 1)}" x2="${px(i)}" y2="${py(i)}" stroke="${th.axis}" stroke-width="2.5" stroke-linecap="round"/>`;
+  }
+  const mi = all.length - 1;
+  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;display:block;background:${th.axis}22">
+    ${path}
+    <circle cx="${px(mi)}" cy="${py(mi)}" r="9" fill="none" stroke="#d23b2e" stroke-width="2"/>
+    <circle cx="${px(mi)}" cy="${py(mi)}" r="4" fill="#d23b2e"/>
+  </svg>`;
+}
+
 function emptySvg(W: number, H: number, th: SvgTheme, label: string): string {
   return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;display:block">
     <text x="${W / 2}" y="${H / 2}" text-anchor="middle" font-family="monospace" font-size="12" fill="${th.text}">${label}</text>

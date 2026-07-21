@@ -6,6 +6,7 @@
 import { DEFAULT_THRESHOLDS } from "@/lib/core/iri";
 import { DEFAULT_BUMP_THRESHOLDS } from "@/lib/core/bumps";
 import { DEFAULT_SPEED_POLICY } from "@/lib/core/speed";
+import { DEFAULT_MOUNT } from "@/lib/core/geometry";
 import type { AppSettings } from "@/lib/store/types";
 
 export function defaultSettings(operatorKey: string): AppSettings {
@@ -21,6 +22,7 @@ export function defaultSettings(operatorKey: string): AppSettings {
     sectionLengthM: 100,
     concernCount: 10,
     iriCoefficient: 1,
+    mount: { ...DEFAULT_MOUNT },
     hapticWarnings: true,
     demoMode: false,
     theme: "auto",

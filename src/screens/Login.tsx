@@ -51,34 +51,36 @@ export function Login() {
           </p>
         </div>
 
-        <form onSubmit={submit} className="card card-pad stack" style={{ gap: "0.9rem" }}>
+        {/* autoComplete=off di seluruh form: peramban tidak menawarkan menyimpan
+            atau mengisi-otomatis email/kata sandi (permintaan: jangan disimpan). */}
+        <form onSubmit={submit} className="card card-pad stack" style={{ gap: "0.9rem" }} autoComplete="off">
           <Field label="Nama operator">
             <input
               className="input"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="mis. Adij"
-              autoComplete="name"
+              placeholder="mis. adij"
+              autoComplete="off"
             />
           </Field>
-          <Field label="Email (opsional)" hint="Dipakai sebagai identitas bila diisi.">
+          <Field label="Email (opsional)" hint="Dipakai sebagai identitas bila diisi. Tidak diminta disimpan peramban.">
             <input
               className="input"
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="nama@contoh.com"
-              autoComplete="email"
+              autoComplete="off"
             />
           </Field>
-          <Field label="Kata sandi" hint="Bebas — tapi kunci enkripsi data ikut kata sandi ini.">
+          <Field label="Kata sandi" hint="Bebas — jadi kunci enkripsi data, tidak disimpan/ditawarkan peramban.">
             <input
               className="input"
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••"
-              autoComplete="current-password"
+              autoComplete="new-password"
             />
           </Field>
 

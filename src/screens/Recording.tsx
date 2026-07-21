@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useApp } from "@/state/AppContext";
-import { getProject, saveSession, savePhoto } from "@/lib/store/db";
+import { getProject, saveSession, savePhoto, saveSessionVideo } from "@/lib/store/db";
 import { newId } from "@/lib/defaults";
 import {
   DeviceSensorSource,
@@ -59,6 +59,7 @@ export function Recording({
 
   const sourceRef = useRef<SensorSource | null>(null);
   const cameraRef = useRef<CameraController | null>(null);
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
   const recorderRef = useRef<Recorder | null>(null);
   const chartRef = useRef<LiveChartHandle | null>(null);
   const teleRef = useRef<LiveTelemetry | null>(null);
@@ -138,7 +139,8 @@ export function Recording({
     }
 
     const sampleHz = 60;
-    const bufferSeconds = planShot(project.speedPolicy.targetKmh, DEFAULT_MOUNT).bufferLength;
+    const mount = settings.mount ?? DEFAULT_MOUNT;
+    const bufferSeconds = planShot(project.speedPolicy.targetKmh, mount).bufferLength;
 
     const source: SensorSource = real
       ? new DeviceSensorSource()
@@ -153,7 +155,7 @@ export function Recording({
     let camera: CameraController | null = null;
     try {
       camera = real
-        ? await startCamera(bufferSeconds)
+        ? await startCamera(bufferSeconds, { recordVideo: settings.saveVideo })
         : startSimulatedCamera(bufferSeconds, () => ({
             distanceM: teleRef.current?.distanceM ?? 0,
             speedKmh: teleRef.current?.speedKmh ?? 0,
@@ -162,6 +164,8 @@ export function Recording({
       camera = null; // kamera ditolak/absen — data tetap terekam tanpa foto
     }
     cameraRef.current = camera;
+    // Tampilkan umpan kamera sebagai preview kecil saat merekam.
+    if (camera?.attachVideo && videoElRef.current) camera.attachVideo(videoElRef.current);
 
     // Pengawas data: bila mode nyata tapi tak ada sampel dalam 4 detik
     // (mis. dibuka di komputer tanpa sensor), beri petunjuk.
@@ -181,7 +185,7 @@ export function Recording({
         speedPolicy: project.speedPolicy,
         bumpThresholds: project.bumpThresholds,
         eiri: calibration.eiri,
-        mount: DEFAULT_MOUNT,
+        mount,
         photoIntervalM: settings.photoIntervalM,
         photoOnAnomaly: settings.photoOnAnomaly,
         sampleHz,
@@ -233,6 +237,14 @@ export function Recording({
     wakeLockRef.current = null;
     const { samples, track } = recorderRef.current.stop();
     sourceRef.current?.stop();
+
+    // Ambil video mentah (bila direkam) SEBELUM menutup kamera.
+    let video: { bytes: Uint8Array; mime: string } | null = null;
+    try {
+      video = (await cameraRef.current?.stopVideo?.()) ?? null;
+    } catch {
+      video = null;
+    }
     cameraRef.current?.stop();
 
     const bumps = bumpsRef.current;
@@ -269,9 +281,17 @@ export function Recording({
         screen: { w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio },
       },
       calibrationId: calibration?.id,
+      videoMime: video?.mime,
     };
 
     await saveSession(vault, meta, samples, bumps);
+    if (video) {
+      try {
+        await saveSessionVideo(vault, sessionId, video.bytes, video.mime);
+      } catch {
+        /* video gagal disimpan — data lain tetap tersimpan */
+      }
+    }
 
     // Simpan foto (metadata + bingkai terenkripsi).
     for (let i = 0; i < photosRef.current.length; i++) {
@@ -335,6 +355,29 @@ export function Recording({
       {/* Scrim atas & bawah agar HUD terbaca di atas peta */}
       <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: 120, pointerEvents: "none" }} className="scrim-top" />
       <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: "62%", pointerEvents: "none" }} className="scrim-bottom" />
+
+      {/* Preview kamera saat merekam (sudut kanan atas) */}
+      <div
+        style={{
+          position: "absolute",
+          top: "calc(3.2rem + var(--safe-t))",
+          right: "0.7rem",
+          width: 116,
+          aspectRatio: "3/4",
+          borderRadius: 10,
+          overflow: "hidden",
+          zIndex: 5,
+          border: "1px solid var(--line)",
+          boxShadow: "0 4px 14px rgba(0,0,0,0.4)",
+          background: "#000",
+          display: phase === "recording" && !tele?.simulated ? "block" : "none",
+        }}
+      >
+        <video ref={videoElRef} muted playsInline autoPlay style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+        <span className="mono" style={{ position: "absolute", left: 4, bottom: 3, fontSize: "0.55rem", background: "rgba(0,0,0,0.55)", color: "#fff", padding: "1px 4px", borderRadius: 3 }}>
+          kamera
+        </span>
+      </div>
 
       {/* Kilatan guncangan */}
       {flash && (

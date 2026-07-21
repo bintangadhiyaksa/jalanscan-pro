@@ -16,6 +16,7 @@ import {
   toVehicleFrame,
   mountDrift,
   quatToEuler,
+  levelAnglesFromGravity,
   GRAVITY,
   type Vec3,
 } from "@/lib/core/orientation";
@@ -155,6 +156,11 @@ export class Recorder {
   private bumpCount = 0;
   private photoCount = 0;
   private currentEuler = { roll: 0, pitch: 0, yaw: 0 };
+  /** Sudut kendaraan yang sudah di-nol-kan ke kalibrasi (pitch/roll relatif datar). */
+  private levelEuler = { roll: 0, pitch: 0 };
+  /** Estimasi gravitasi di kerangka kendaraan (EMA lambat), untuk zeroing. */
+  private gravVehicle: Vec3 = { x: 0, y: 0, z: GRAVITY };
+  private gravInit = false;
   private currentAz = 0;
 
   private readonly samples: Sample[] = [];
@@ -266,6 +272,21 @@ export class Recorder {
     const azDynamic = vehicle.z - GRAVITY;
     this.currentAz = azDynamic;
 
+    // Estimasi gravitasi kendaraan (EMA ~0,7 dtk) → sudut kemiringan ter-nol-kan.
+    // Saat kendaraan datar, ini membaca pitch/roll ≈ 0 (titik nol kalibrasi).
+    if (!this.gravInit) {
+      this.gravVehicle = { ...vehicle };
+      this.gravInit = true;
+    } else {
+      const a = Math.min(1, m.dt / 0.7);
+      this.gravVehicle = {
+        x: this.gravVehicle.x + a * (vehicle.x - this.gravVehicle.x),
+        y: this.gravVehicle.y + a * (vehicle.y - this.gravVehicle.y),
+        z: this.gravVehicle.z + a * (vehicle.z - this.gravVehicle.z),
+      };
+    }
+    this.levelEuler = levelAnglesFromGravity(this.gravVehicle);
+
     // Tinggi profil langsung (mm): integrasi ganda kausal ber-highpass.
     const el = this.elevation.push(azDynamic, m.dt);
     this.profileMm = el.mm;
@@ -312,8 +333,8 @@ export class Recorder {
     this.samples.push({
       t: m.t,
       az: azDynamic,
-      roll: this.currentEuler.roll,
-      pitch: this.currentEuler.pitch,
+      roll: this.levelEuler.roll,
+      pitch: this.levelEuler.pitch,
       yaw: Number.isFinite(this.headingDeg) ? this.headingDeg : this.currentEuler.yaw,
       speedKmh: this.speedKmh,
       distanceM: this.distanceM,
@@ -395,8 +416,8 @@ export class Recorder {
       reason: verdict.reason,
       distanceM: this.distanceM,
       az: this.currentAz,
-      roll: this.currentEuler.roll,
-      pitch: this.currentEuler.pitch,
+      roll: this.levelEuler.roll,
+      pitch: this.levelEuler.pitch,
       yaw: Number.isFinite(this.headingDeg) ? this.headingDeg : this.currentEuler.yaw,
       eIri: this.eIri,
       rmsG: rms,

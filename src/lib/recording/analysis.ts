@@ -72,6 +72,12 @@ export interface SessionAnalysis {
   lengthM: number;
   meanSpeedKmh: number;
   validPercent: number;
+  /** Total naik-turun permukaan sepanjang ruas (Σ|Δ|), mm. */
+  totalDeviationMm: number;
+  /** Kekasaran rata: cm naik-turun per meter ditempuh. */
+  cmPerMeter: number;
+  /** Kekasaran rata: meter naik-turun per km ditempuh (= 10 × cm/m). */
+  mPerKm: number;
   /** Profil elevasi semu, mm, pada jarak IRI_SAMPLE_SPACING. */
   profileMm: number[];
   spacingM: number;
@@ -131,6 +137,9 @@ export function analyzeSession(
     lengthM: 0,
     meanSpeedKmh: 0,
     validPercent: 0,
+    totalDeviationMm: 0,
+    cmPerMeter: 0,
+    mPerKm: 0,
     profileMm: [],
     spacingM: IRI_SAMPLE_SPACING,
     profilePoints: 0,
@@ -177,6 +186,13 @@ export function analyzeSession(
   const iriRaw = totalLen > 0 ? sections.reduce((a, s) => a + (s.iri / K) * (s.endM - s.startM), 0) / totalLen : 0;
   const iri = iriRaw * K;
 
+  // Total naik-turun permukaan (Σ|Δ|) sepanjang seluruh profil, mm → satuan turunan.
+  let totalDeviationMm = 0;
+  for (let i = 1; i < profileMm.length; i++) totalDeviationMm += Math.abs(profileMm[i] - profileMm[i - 1]);
+  const lenForRate = recon.lengthM > 0 ? recon.lengthM : 1;
+  const cmPerMeter = totalDeviationMm / 10 / lenForRate;
+  const mPerKm = totalDeviationMm / lenForRate; // (mm total)/(m) = mm/m = m/km
+
   // Segmen perlu perhatian: seksi ter-IRI-tertinggi.
   const concerns: ConcernSegment[] = [...sections]
     .map((s, idx) => ({ s, idx }))
@@ -206,6 +222,9 @@ export function analyzeSession(
     breakdown: breakdownFromSections(sections),
     distribution: distributionFromSections(sections),
     lengthM: recon.lengthM,
+    totalDeviationMm,
+    cmPerMeter,
+    mPerKm,
     profileMm,
     spacingM: spacing,
     profilePoints: recon.profile.length,

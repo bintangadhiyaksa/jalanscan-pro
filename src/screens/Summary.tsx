@@ -19,6 +19,7 @@ import {
   deviationGraphSvg,
   iriBarsSvg,
   miniProfileSvg,
+  locationThumbSvg,
   DARK_THEME,
 } from "@/lib/report/charts";
 import type { Project, SessionMeta, Sample, PhotoMeta } from "@/lib/store/types";
@@ -112,6 +113,11 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
 
   const anomaliPhotos = useMemo(() => photos.filter((p) => p.kind === "anomali"), [photos]);
   const kmPhotos = useMemo(() => photos.filter((p) => p.kind === "kilometer"), [photos]);
+  const routeLL = useMemo(
+    () => trackFromSamples(samples).map((p) => ({ lat: p.latitude, lon: p.longitude })),
+    [samples],
+  );
+  const kmFromStart = (m: number) => (m / 1000).toFixed(2);
 
   const concernPhotoFor = (midM: number): PhotoMeta | undefined => {
     let best: PhotoMeta | undefined;
@@ -217,6 +223,20 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
                 </div>
               )}
 
+              {/* Metrik kekasaran multi-satuan */}
+              <div className="card card-pad">
+                <div className="label" style={{ marginBottom: 8 }}>Kekasaran (multi-satuan)</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem 0.8rem" }}>
+                  <Metric label="IRI ruas" value={a.iri.toFixed(2)} unit="m/km" />
+                  <Metric label="Naik-turun rata" value={a.cmPerMeter.toFixed(2)} unit="cm/m" />
+                  <Metric label="Total naik-turun" value={(a.totalDeviationMm / 1000).toFixed(2)} unit="m" />
+                  <Metric label="Per total km" value={a.mPerKm.toFixed(2)} unit="m/km" />
+                </div>
+                <div className="muted" style={{ fontSize: "0.72rem", marginTop: 8 }}>
+                  Sepanjang {(a.lengthM / 1000).toFixed(2)} km ditempuh. IRI = model quarter-car; naik-turun = akumulasi Σ|Δ| profil.
+                </div>
+              </div>
+
               <div className="card card-pad">
                 <div className="label" style={{ marginBottom: 10 }}>Distribusi kondisi (per seksi 100 m)</div>
                 <ConditionBar breakdown={a.breakdown} />
@@ -274,17 +294,24 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
                     <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
                       <span className="mono muted">#{c.rank}</span>
                       <b className="mono" style={{ color: CONDITION_COLOR[c.condition] }}>IRI {c.iri.toFixed(2)}</b>
-                      <span className="mono muted" style={{ fontSize: "0.74rem" }}>{formatStationing(c.startM + off)}–{formatStationing(c.endM + off)} · {c.meanSpeedKmh.toFixed(0)} km/j</span>
+                      <span className="mono muted" style={{ fontSize: "0.74rem" }}>KM {kmFromStart((c.startM + c.endM) / 2)} dari start · {c.meanSpeedKmh.toFixed(0)} km/j</span>
+                    </div>
+                    <div className="mono muted" style={{ fontSize: "0.7rem", marginTop: 2 }}>
+                      STA {formatStationing(c.startM + off)}–{formatStationing(c.endM + off)}
+                      {c.midLat != null && c.midLon != null && <> · {c.midLat.toFixed(5)}, {c.midLon.toFixed(5)}</>}
                     </div>
                     <div className="mono" style={{ fontSize: "0.76rem", color: "var(--berat)", margin: "4px 0 8px" }}>
                       Ʃ|Δ|: <b>{c.sumAbsDevMm.toFixed(1)} mm</b> · Peak: <b>{c.peakDevMm.toFixed(1)} mm</b>
+                      {photo?.leadTime != null && <> · foto mundur <b>{photo.leadTime.toFixed(2)} dtk</b></>}
                     </div>
-                    <div style={{ display: "grid", gridTemplateColumns: url ? "1fr 1fr" : "1fr", gap: 8, alignItems: "center" }}>
+                    <div style={{ display: "grid", gridTemplateColumns: url ? "1fr 1fr" : "1fr 1fr", gap: 8, alignItems: "center" }}>
                       <Svg html={miniProfileSvg(c.profileSliceMm, { theme: DARK_THEME, height: 80 })} />
-                      {url && (
+                      {url ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={url} alt={`lubang #${c.rank}`} style={{ width: "100%", borderRadius: 6, maxHeight: 150, objectFit: "cover" }} />
-                      )}
+                      ) : c.midLat != null && c.midLon != null && routeLL.length > 1 ? (
+                        <Svg html={locationThumbSvg(routeLL, { lat: c.midLat, lon: c.midLon }, { theme: DARK_THEME, height: 80 })} />
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -315,7 +342,14 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
               ) : (
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
                   {anomaliPhotos.map((p) => (
-                    <PhotoCell key={p.id} url={photoUrls[p.id]} badge={p.severity ?? "lubang"} badgeClass="berat" sub={formatStationing(p.distanceM + off)} />
+                    <PhotoCell
+                      key={p.id}
+                      url={photoUrls[p.id]}
+                      badge={p.severity ?? "lubang"}
+                      badgeClass="berat"
+                      sub={`KM ${kmFromStart(p.distanceM)}`}
+                      sub2={p.leadTime != null ? `↩ ${p.leadTime.toFixed(2)}s` : undefined}
+                    />
                   ))}
                 </div>
               )}
@@ -326,7 +360,7 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
               ) : (
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
                   {kmPhotos.map((p) => (
-                    <PhotoCell key={p.id} url={photoUrls[p.id]} badge="KM" badgeClass="netral" sub={formatStationing(p.distanceM + off)} />
+                    <PhotoCell key={p.id} url={photoUrls[p.id]} badge="KM" badgeClass="netral" sub={`KM ${kmFromStart(p.distanceM)}`} />
                   ))}
                 </div>
               )}
@@ -339,7 +373,13 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
               {[...bumps].sort((x, y) => y.normalizedG - x.normalizedG).slice(0, 6).map((b) => (
                 <div key={b.id} style={{ display: "flex", alignItems: "center", gap: "0.6rem", padding: "0.5rem 0.9rem", borderTop: "1px solid var(--line-soft)" }}>
                   <BumpChip severity={b.severity} />
-                  <span className="mono muted" style={{ fontSize: "0.76rem", flex: 1 }}>{formatStationing(b.distanceM + off)}</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="mono" style={{ fontSize: "0.76rem" }}>KM {kmFromStart(b.distanceM)} <span className="muted">dari start</span></div>
+                    <div className="mono muted" style={{ fontSize: "0.66rem" }}>
+                      STA {formatStationing(b.distanceM + off)}
+                      {b.latitude != null && b.longitude != null && <> · {b.latitude.toFixed(5)}, {b.longitude.toFixed(5)}</>}
+                    </div>
+                  </div>
                   <span className="mono" style={{ fontSize: "0.8rem" }}>{b.normalizedG.toFixed(2)} g</span>
                 </div>
               ))}
@@ -359,7 +399,7 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
   );
 }
 
-function PhotoCell({ url, badge, badgeClass, sub }: { url?: string; badge: string; badgeClass: string; sub: string }) {
+function PhotoCell({ url, badge, badgeClass, sub, sub2 }: { url?: string; badge: string; badgeClass: string; sub: string; sub2?: string }) {
   return (
     <div className="card" style={{ overflow: "hidden", aspectRatio: "3/4", position: "relative" }}>
       {url ? (
@@ -369,7 +409,19 @@ function PhotoCell({ url, badge, badgeClass, sub }: { url?: string; badge: strin
         <div style={{ display: "grid", placeItems: "center", height: "100%" }} className="muted">…</div>
       )}
       <span className={`chip ${badgeClass}`} style={{ position: "absolute", left: 4, top: 4, fontSize: "0.54rem" }}>{badge}</span>
+      {sub2 && <span className="mono" style={{ position: "absolute", right: 4, top: 4, fontSize: "0.54rem", background: "rgba(0,0,0,0.5)", color: "#fff", padding: "1px 4px", borderRadius: 3 }}>{sub2}</span>}
       <span className="mono" style={{ position: "absolute", left: 4, bottom: 4, fontSize: "0.6rem", background: "rgba(0,0,0,0.5)", color: "#fff", padding: "1px 4px", borderRadius: 3 }}>{sub}</span>
+    </div>
+  );
+}
+
+function Metric({ label, value, unit }: { label: string; value: string; unit: string }) {
+  return (
+    <div>
+      <div className="label" style={{ fontSize: "0.6rem" }}>{label}</div>
+      <div className="mono" style={{ fontSize: "1.05rem", fontWeight: 650 }}>
+        {value} <span className="muted" style={{ fontSize: "0.68rem", fontWeight: 400 }}>{unit}</span>
+      </div>
     </div>
   );
 }

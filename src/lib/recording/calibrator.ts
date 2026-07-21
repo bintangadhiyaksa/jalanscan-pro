@@ -13,6 +13,7 @@
 import {
   solveMountRotation,
   quatToEuler,
+  phoneTiltAngles,
   type Vec3,
   type MountCalibration,
 } from "@/lib/core/orientation";
@@ -27,6 +28,11 @@ export interface CalibProgress {
   /** Kestabilan saat diam: 0 (goyang) .. 1 (mantap). */
   stillness: number;
   hint: string;
+  /** Kemiringan ponsel live terhadap gravitasi, derajat (untuk readout). */
+  roll: number;
+  pitch: number;
+  /** Kemiringan total dari tegak lurus gravitasi, derajat. */
+  flat: number;
 }
 
 const STILL_MS = 2600;
@@ -49,6 +55,7 @@ export class Calibrator {
   private driveCount = 0;
 
   private recentAccel: Vec3[] = [];
+  private lastTilt = { roll: 0, pitch: 0, flat: 0 };
   private onProgress?: (p: CalibProgress) => void;
   private result: MountCalibration | null = null;
 
@@ -65,6 +72,8 @@ export class Calibrator {
     if (this.recentAccel.length > 20) this.recentAccel.shift();
     const jitter = this.jitter();
     const stillness = Math.max(0, 1 - jitter / 1.5);
+    const tilt = phoneTiltAngles(m.accel);
+    this.lastTilt = tilt;
 
     if (this.phase === "diam") {
       const now = m.t;
@@ -96,6 +105,9 @@ export class Calibrator {
           jitter > 1.5
             ? "Tahan ponsel diam di dudukan…"
             : "Bagus — pertahankan hingga penuh.",
+        roll: tilt.roll,
+        pitch: tilt.pitch,
+        flat: tilt.flat,
       });
       return null;
     }
@@ -114,6 +126,9 @@ export class Calibrator {
         progress: p,
         stillness,
         hint: "Jalan lurus pelan, boleh tambah gas sedikit…",
+        roll: tilt.roll,
+        pitch: tilt.pitch,
+        flat: tilt.flat,
       });
       if (m.t - this.driveStart >= DRIVE_MS) return this.finishDrive();
     }
@@ -184,7 +199,15 @@ export class Calibrator {
       referenceEuler: quatToEuler(mountRotation),
     };
     this.phase = "selesai";
-    this.onProgress?.({ phase: "selesai", progress: 1, stillness: 1, hint: "Kalibrasi selesai." });
+    this.onProgress?.({
+      phase: "selesai",
+      progress: 1,
+      stillness: 1,
+      hint: "Kalibrasi selesai.",
+      roll: this.lastTilt.roll,
+      pitch: this.lastTilt.pitch,
+      flat: this.lastTilt.flat,
+    });
     return this.result;
   }
 

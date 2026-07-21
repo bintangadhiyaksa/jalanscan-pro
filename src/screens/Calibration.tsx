@@ -15,7 +15,7 @@ import type { Nav, View } from "./nav";
 export function Calibration({ nav, then }: { nav: Nav; then?: View }) {
   const { vault, identity, settings, setCalibration } = useApp();
   const [started, setStarted] = useState(false);
-  const [progress, setProgress] = useState<CalibProgress>({ phase: "diam", progress: 0, stillness: 0, hint: "" });
+  const [progress, setProgress] = useState<CalibProgress>({ phase: "diam", progress: 0, stillness: 0, hint: "", roll: 0, pitch: 0, flat: 0 });
   const [simulated, setSimulated] = useState(false);
   const [done, setDone] = useState(false);
   const [permError, setPermError] = useState<string | null>(null);
@@ -161,6 +161,32 @@ export function Calibration({ nav, then }: { nav: Nav; then?: View }) {
                 {done ? "Perangkat siap merekam." : progress.hint}
               </p>
 
+              {/* Readout orientasi live: roll / pitch / kemiringan */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "0.4rem", maxWidth: 320, margin: "0 auto 1rem" }}>
+                <OriTile label="Roll" value={`${progress.roll.toFixed(1)}°`} />
+                <OriTile label="Pitch" value={`${progress.pitch.toFixed(1)}°`} />
+                <OriTile label="Kemiringan HP" value={`${progress.flat.toFixed(0)}°`} />
+              </div>
+
+              {done ? (
+                <div className="card card-pad" style={{ maxWidth: 320, margin: "0 auto 1rem", textAlign: "left", background: "var(--baik-bg)", borderColor: "var(--baik)" }}>
+                  <div style={{ fontWeight: 600, color: "var(--baik)", marginBottom: 4 }}>✓ Titik nol terkunci</div>
+                  <div className="mono" style={{ fontSize: "0.82rem" }}>
+                    Saat kendaraan datar → <b>Pitch 0,0° · Roll 0,0°</b>
+                  </div>
+                  <div className="muted" style={{ fontSize: "0.76rem", marginTop: 4 }}>
+                    Ponsel terpasang miring {progress.flat.toFixed(0)}°; sudut itu kini menjadi acuan nol.
+                    Saat merekam, angka pitch/roll menunjukkan kemiringan JALAN, bukan ponsel.
+                  </div>
+                </div>
+              ) : (
+                progress.flat > 55 && (
+                  <div className="card card-pad" style={{ maxWidth: 320, margin: "0 auto 1rem", background: "var(--sedang-bg)", borderColor: "var(--sedang)", color: "var(--sedang)", fontSize: "0.8rem", textAlign: "left" }}>
+                    Ponsel sangat miring ({progress.flat.toFixed(0)}°). Pastikan terpasang tegak menghadap depan agar gyro & foto akurat.
+                  </div>
+                )
+              )}
+
               {!done && progress.phase === "diam" && (
                 <div style={{ margin: "0 auto 1rem", maxWidth: 240 }}>
                   <div className="label" style={{ marginBottom: 4 }}>Kestabilan</div>
@@ -199,6 +225,15 @@ export function Calibration({ nav, then }: { nav: Nav; then?: View }) {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function OriTile({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="card" style={{ padding: "0.4rem 0.3rem", textAlign: "center" }}>
+      <div className="label" style={{ fontSize: "0.56rem" }}>{label}</div>
+      <div className="mono" style={{ fontSize: "0.95rem", fontWeight: 650, marginTop: 2 }}>{value}</div>
     </div>
   );
 }

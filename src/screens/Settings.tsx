@@ -3,6 +3,7 @@
 import { useApp } from "@/state/AppContext";
 import { Field, TopBar, Toggle, Segmented, Eyebrow } from "@/components/ui";
 import { hasGoogleMaps } from "@/lib/maps/google";
+import { planShot } from "@/lib/core/geometry";
 import type { Nav } from "./nav";
 
 export function Settings({ nav }: { nav: Nav }) {
@@ -11,6 +12,12 @@ export function Settings({ nav }: { nav: Nav }) {
 
   const th = settings.thresholds;
   const sp = settings.speedPolicy;
+  let leadPreview = 0;
+  try {
+    leadPreview = planShot(sp.targetKmh, settings.mount).leadTime;
+  } catch {
+    leadPreview = 0;
+  }
 
   return (
     <div className="screen">
@@ -65,6 +72,48 @@ export function Settings({ nav }: { nav: Nav }) {
               <input type="range" min={500} max={5000} step={250} value={sp.warnAfterMs} onChange={(e) => updateSettings({ speedPolicy: { ...sp, warnAfterMs: Number(e.target.value) } })} />
             </Field>
             <Toggle label="Getar & peringatan kecepatan" hint="Getarkan ponsel saat kecepatan keluar jendela." checked={settings.hapticWarnings} onChange={(v) => updateSettings({ hapticWarnings: v })} />
+          </section>
+
+          {/* Ambang keparahan lubang */}
+          <section className="stack" style={{ gap: "0.7rem" }}>
+            <Eyebrow>Keparahan lubang (g ternormalkan)</Eyebrow>
+            <p className="muted" style={{ fontSize: "0.8rem", margin: 0 }}>
+              Ambang klasifikasi guncangan: ringan/sedang/berat. Dinormalkan ke 60 km/j agar tak bergantung kecepatan menyetir.
+            </p>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0.5rem" }}>
+              <Field label="Ringan ≥">
+                <input className="input mono" type="number" step="0.05" value={settings.bumpThresholds.ringan} onChange={(e) => updateSettings({ bumpThresholds: { ...settings.bumpThresholds, ringan: Number(e.target.value) } })} />
+              </Field>
+              <Field label="Sedang ≥">
+                <input className="input mono" type="number" step="0.05" value={settings.bumpThresholds.sedang} onChange={(e) => updateSettings({ bumpThresholds: { ...settings.bumpThresholds, sedang: Number(e.target.value) } })} />
+              </Field>
+              <Field label="Berat ≥">
+                <input className="input mono" type="number" step="0.05" value={settings.bumpThresholds.berat} onChange={(e) => updateSettings({ bumpThresholds: { ...settings.bumpThresholds, berat: Number(e.target.value) } })} />
+              </Field>
+            </div>
+            <p className="muted" style={{ fontSize: "0.74rem", margin: 0 }}>Berlaku untuk proyek BARU (tiap proyek menyimpan ambangnya sendiri agar dapat diaudit).</p>
+          </section>
+
+          {/* Geometri kamera & kendaraan (akurasi rewind foto) */}
+          <section className="stack" style={{ gap: "0.7rem" }}>
+            <Eyebrow>Geometri kamera & kendaraan</Eyebrow>
+            <p className="muted" style={{ fontSize: "0.8rem", margin: 0 }}>
+              Dipakai menghitung MUNDUR foto: saat guncangan terasa, lubang sudah di bawah mobil, jadi foto diambil dari beberapa saat sebelumnya. Makin tepat ukuran ini, makin pas foto menangkap lubang. Di {settings.speedPolicy.targetKmh} km/j ≈ {leadPreview.toFixed(2)} dtk mundur.
+            </p>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem" }}>
+              <Field label="Tinggi kamera (m)">
+                <input className="input mono" type="number" step="0.05" value={settings.mount.cameraHeight} onChange={(e) => updateSettings({ mount: { ...settings.mount, cameraHeight: Number(e.target.value) } })} />
+              </Field>
+              <Field label="Tinggi ujung kap (m)">
+                <input className="input mono" type="number" step="0.05" value={settings.mount.hoodHeight} onChange={(e) => updateSettings({ mount: { ...settings.mount, hoodHeight: Number(e.target.value) } })} />
+              </Field>
+              <Field label="Kamera→ujung kap (m)">
+                <input className="input mono" type="number" step="0.1" value={settings.mount.hoodDistance} onChange={(e) => updateSettings({ mount: { ...settings.mount, hoodDistance: Number(e.target.value) } })} />
+              </Field>
+              <Field label="Kamera→as roda depan (m)">
+                <input className="input mono" type="number" step="0.1" value={settings.mount.axleDistance} onChange={(e) => updateSettings({ mount: { ...settings.mount, axleDistance: Number(e.target.value) } })} />
+              </Field>
+            </div>
           </section>
 
           {/* Foto & video */}

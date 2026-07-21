@@ -13,21 +13,29 @@ import type { Nav } from "./nav";
 export function NewProject({ nav }: { nav: Nav }) {
   const { vault, identity, settings } = useApp();
   const [name, setName] = useState("");
-  const [road, setRoad] = useState("");
+  const [origin, setOrigin] = useState("");
+  const [destination, setDestination] = useState("");
   const [sta, setSta] = useState("0+000");
   const [preset, setPreset] = useState<"jalan" | "tol">("jalan");
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
 
+  // Penamaan huruf kecil semua sesuai permintaan.
+  const lc = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+  const roadName = origin.trim() && destination.trim() ? `${lc(origin)} - ${lc(destination)}` : lc(origin || destination);
+  const valid = name.trim() && origin.trim() && destination.trim();
+
   const save = async () => {
     if (!vault || !identity || !settings) return;
-    if (!name.trim() || !road.trim()) return;
+    if (!valid) return;
     setBusy(true);
     const now = Date.now();
     const project: Project = {
       id: newId("prj"),
       name: name.trim(),
-      roadName: road.trim(),
+      roadName,
+      origin: lc(origin),
+      destination: lc(destination),
       operatorKey: identity.key,
       createdAt: now,
       updatedAt: now,
@@ -48,11 +56,21 @@ export function NewProject({ nav }: { nav: Nav }) {
       <div className="screen-scroll">
         <div className="container stack" style={{ gap: "1rem" }}>
           <Field label="Nama proyek" hint="Bebas, untuk membedakan pekerjaan.">
-            <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="mis. Survei Q3 Pantura" />
+            <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="mis. survei q3 pantura" />
           </Field>
-          <Field label="Nama ruas / jalan">
-            <input className="input" value={road} onChange={(e) => setRoad(e.target.value)} placeholder="mis. Tol Semarang–Batang" />
-          </Field>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem" }}>
+            <Field label="Dari (titik awal)" hint="Arah A = awal → akhir.">
+              <input className="input" value={origin} onChange={(e) => setOrigin(e.target.value)} placeholder="lebani" />
+            </Field>
+            <Field label="Ke (titik akhir)">
+              <input className="input" value={destination} onChange={(e) => setDestination(e.target.value)} placeholder="bunder" />
+            </Field>
+          </div>
+          {roadName && (
+            <div className="muted mono" style={{ fontSize: "0.78rem", marginTop: "-0.4rem" }}>
+              Ruas tersimpan sebagai: <b>{roadName}</b>
+            </div>
+          )}
           <Field label="STA awal" hint="Stationing titik mulai, format KM+M.">
             <input className="input mono" value={sta} onChange={(e) => setSta(e.target.value)} placeholder="0+000" />
           </Field>
@@ -78,7 +96,7 @@ export function NewProject({ nav }: { nav: Nav }) {
             <input className="input" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="cuaca, kendaraan, dsb." />
           </Field>
 
-          <button className="btn btn-primary btn-block btn-lg" disabled={busy || !name.trim() || !road.trim()} onClick={save}>
+          <button className="btn btn-primary btn-block btn-lg" disabled={busy || !valid} onClick={save}>
             {busy ? "Menyimpan…" : "Buat proyek"}
           </button>
         </div>
