@@ -5,6 +5,8 @@ import { useApp } from "@/state/AppContext";
 import { getProject, listSessions, deleteSession, deleteProject, saveProject } from "@/lib/store/db";
 import type { Project, SessionMeta } from "@/lib/store/types";
 import { fitCoefficient, judgeFit, type CalPoint, type CalVerdict } from "@/lib/core/calibration";
+import { projectMatrix, buildProjectZip, projectFolderName } from "@/lib/export/project";
+import { downloadBlob } from "@/lib/export/session";
 import { formatStationing } from "@/lib/core/geo";
 import { classifyIri, iriGrade5, type ConditionClass } from "@/lib/core/iri";
 import { trendLineSvg, DARK_THEME } from "@/lib/report/charts";
@@ -81,69 +83,6 @@ function groupByPeriod(sessions: SessionMeta[], period: Period): PeriodGroup[] {
   return out.sort((a, b) => (a.key < b.key ? 1 : -1)); // terbaru dulu
 }
 
-/** Satu kolom matriks: satu kombinasi arah × lajur, mis. "A · L1". */
-interface LaneCol {
-  key: string;
-  label: string;
-}
-
-interface KmRow {
-  km: number;
-  /** IRI (sudah × K) per kolom lajur; kosong bila lajur itu belum disurvei. */
-  cells: Map<string, { iri: number; partial: boolean }>;
-  avg: number;
-  /** Rata antar-lajur SEBELUM dikali K — masukan pencocokan koefisien. */
-  avgRaw: number;
-  /** Benar bila setiap lajur pada kilometer ini terekam penuh. */
-  full: boolean;
-}
-
-/**
- * Rakit matriks KM × lajur dari rekap per kilometer tiap sesi — bentuk yang sama
- * dengan lembar acuan pengelola jalan ("KM 21 L1 = 5,6"). Bila satu lajur direkam
- * beberapa kali, nilai kilometer tersebut dirata-rata tertimbang panjang.
- */
-function kmMatrix(sessions: SessionMeta[], coefficient: number): { cols: LaneCol[]; rows: KmRow[] } {
-  const colMap = new Map<string, string>();
-  const acc = new Map<number, Map<string, { iriLen: number; len: number }>>();
-  for (const s of sessions) {
-    if (!s.perKm?.length) continue;
-    const key = `${s.arah}-${s.lajur}`;
-    colMap.set(key, `${s.arah} · ${s.lajur}`);
-    for (const k of s.perKm) {
-      if (k.lengthM <= 0) continue;
-      const row = acc.get(k.km) ?? new Map();
-      const cell = row.get(key) ?? { iriLen: 0, len: 0 };
-      cell.iriLen += k.iriRaw * k.lengthM;
-      cell.len += k.lengthM;
-      row.set(key, cell);
-      acc.set(k.km, row);
-    }
-  }
-  const cols = [...colMap.entries()]
-    .map(([key, label]) => ({ key, label }))
-    .sort((a, b) => a.label.localeCompare(b.label, "id"));
-  const rows: KmRow[] = [...acc.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([km, row]) => {
-      const cells = new Map<string, { iri: number; partial: boolean }>();
-      let sumRaw = 0;
-      let n = 0;
-      let full = true;
-      for (const [key, c] of row) {
-        const raw = c.len > 0 ? c.iriLen / c.len : 0;
-        const partial = c.len < 950;
-        cells.set(key, { iri: raw * coefficient, partial });
-        if (partial) full = false;
-        sumRaw += raw;
-        n++;
-      }
-      const avgRaw = n > 0 ? sumRaw / n : 0;
-      return { km, cells, avg: avgRaw * coefficient, avgRaw, full };
-    });
-  return { cols, rows };
-}
-
 export function ProjectDetail({ nav, projectId }: { nav: Nav; projectId: string }) {
   const { vault } = useApp();
   const [project, setProject] = useState<Project | null>(null);
@@ -158,7 +97,7 @@ export function ProjectDetail({ nav, projectId }: { nav: Nav; projectId: string 
     [groups],
   );
   const matrix = useMemo(
-    () => kmMatrix(sessions, project?.iriCoefficient ?? 1),
+    () => projectMatrix(sessions, project?.iriCoefficient ?? 1),
     [sessions, project],
   );
   // Kalibrasi: nilai acuan per KM. Yang tersimpan di proyek jadi nilai dasar,
@@ -266,6 +205,18 @@ export function ProjectDetail({ nav, projectId }: { nav: Nav; projectId: string 
           <button className="btn btn-primary btn-block btn-lg" onClick={() => nav.push({ name: "setup", projectId })}>
             + Rekam sesi baru
           </button>
+
+          {sessions.length > 0 && project && (
+            <button
+              className="btn btn-block"
+              style={{ minHeight: 44 }}
+              onClick={() => {
+                downloadBlob(buildProjectZip(project, sessions), `${projectFolderName(project)}.zip`);
+              }}
+            >
+              ⭳ Laporan ruas (gabungan {sessions.length} sesi)
+            </button>
+          )}
 
           {/* Ringkasan & tren */}
           {!loading && sessions.length > 0 && (
