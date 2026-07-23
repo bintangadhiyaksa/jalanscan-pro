@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { projectMatrix, projectRollup, monthlyTrend, matrixCsv, projectReportHtml } from "../project";
 import { DEFAULT_THRESHOLDS } from "@/lib/core/iri";
+import { DEFAULT_BUMP_THRESHOLDS } from "@/lib/core/bumps";
+import { DEFAULT_SPEED_POLICY } from "@/lib/core/speed";
 import type { Project, SessionMeta } from "@/lib/store/types";
 
 const project: Project = {
@@ -13,8 +15,8 @@ const project: Project = {
   createdAt: 0,
   updatedAt: 0,
   thresholds: DEFAULT_THRESHOLDS,
-  bumpThresholds: { ringan: 0.3, sedang: 0.6, berat: 1.0 },
-  speedPolicy: { mode: "dari_nol", targetKmh: 60, toleranceKmh: 10, minKmh: 20, maxKmh: 100 },
+  bumpThresholds: DEFAULT_BUMP_THRESHOLDS,
+  speedPolicy: DEFAULT_SPEED_POLICY,
   staOffsetM: 21_000,
   iriCoefficient: 1,
 };

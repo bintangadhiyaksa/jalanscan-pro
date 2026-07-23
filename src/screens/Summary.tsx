@@ -14,6 +14,7 @@ import {
 } from "@/lib/store/db";
 import { analyzeSession, bumpSignatureSeries, perKmIri, type SessionAnalysis } from "@/lib/recording/analysis";
 import { buildSessionZip, downloadBlob, sessionFolderName } from "@/lib/export/session";
+import { shareOrDownload } from "@/lib/share";
 import type { TrackPoint } from "@/lib/core/geo";
 import { formatStationing } from "@/lib/core/geo";
 import { CONDITION_LABEL, iriGrade5, classifyIri, type ConditionClass } from "@/lib/core/iri";
@@ -211,7 +212,12 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
       const zip = await buildSessionZip(vault, project, {
         meta, samples, bumps, photos, analysis, track: trackFromSamples(samples), mount: settings?.mount,
       });
-      downloadBlob(zip, `${sessionFolderName(meta)}.zip`);
+      // Di lapangan laporan dikirim saat itu juga lewat aplikasi pesan; unduhan
+      // tetap menjadi jalan cadangan bila peramban tak bisa membagikan berkas.
+      await shareOrDownload(zip, `${sessionFolderName(meta)}.zip`, `Laporan IRI ${project.roadName}`, {
+        nav: navigator,
+        download: downloadBlob,
+      });
     } finally {
       setExporting(false);
     }
@@ -562,7 +568,7 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
           )}
 
           <button className="btn btn-primary btn-block btn-lg" onClick={doExport} disabled={exporting}>
-            {exporting ? "Menyusun ZIP…" : "⤓ Ekspor lengkap (Excel, HTML, CSV, foto, tanda tangan)"}
+            {exporting ? "Menyusun ZIP…" : "⤓ Ekspor / bagikan lengkap (Excel, HTML, CSV, foto, tanda tangan)"}
           </button>
           <p className="muted" style={{ fontSize: "0.74rem", textAlign: "center", marginTop: "-0.3rem" }}>
             laporan.html (→PDF) · laporan.xlsx (audit) · CSV · rute.geojson · foto lubang & kilometer · video · peran/ (senkom·asset·operator) · manifest Ed25519

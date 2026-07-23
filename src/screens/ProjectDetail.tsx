@@ -7,6 +7,7 @@ import type { Project, SessionMeta } from "@/lib/store/types";
 import { fitCoefficient, judgeFit, type CalPoint, type CalVerdict } from "@/lib/core/calibration";
 import { projectMatrix, buildProjectZip, projectFolderName } from "@/lib/export/project";
 import { downloadBlob } from "@/lib/export/session";
+import { shareOrDownload } from "@/lib/share";
 import { formatStationing } from "@/lib/core/geo";
 import { classifyIri, iriGrade5, type ConditionClass } from "@/lib/core/iri";
 import { trendLineSvg, DARK_THEME } from "@/lib/report/charts";
@@ -210,8 +211,12 @@ export function ProjectDetail({ nav, projectId }: { nav: Nav; projectId: string 
             <button
               className="btn btn-block"
               style={{ minHeight: 44 }}
-              onClick={() => {
-                downloadBlob(buildProjectZip(project, sessions), `${projectFolderName(project)}.zip`);
+              onClick={async () => {
+                const name = `${projectFolderName(project)}.zip`;
+                await shareOrDownload(buildProjectZip(project, sessions), name, `Laporan ruas ${project.roadName}`, {
+                  nav: navigator,
+                  download: downloadBlob,
+                });
               }}
             >
               ⭳ Laporan ruas (gabungan {sessions.length} sesi)
