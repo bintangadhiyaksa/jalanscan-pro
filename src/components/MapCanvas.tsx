@@ -31,10 +31,17 @@ export function MapCanvas({
   height?: number | string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // Titik & arah dialirkan lewat ref supaya gelung gambar (rAF) selalu membaca
+  // nilai terbaru tanpa perlu dipasang ulang tiap sampel GPS masuk. Penulisannya
+  // di dalam effect, bukan saat render — render harus bebas efek samping.
   const ptsRef = useRef(points);
   const headRef = useRef(heading);
-  ptsRef.current = points;
-  headRef.current = heading;
+  useEffect(() => {
+    ptsRef.current = points;
+  }, [points]);
+  useEffect(() => {
+    headRef.current = heading;
+  }, [heading]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -96,8 +103,8 @@ export function MapCanvas({
       const cosLat = Math.cos((lat0 * Math.PI) / 180);
       const xs = pts.map((p) => p.lon * cosLat);
       const ys = pts.map((p) => -p.lat);
-      let minX = Math.min(...xs), maxX = Math.max(...xs);
-      let minY = Math.min(...ys), maxY = Math.max(...ys);
+      const minX = Math.min(...xs), maxX = Math.max(...xs);
+      const minY = Math.min(...ys), maxY = Math.max(...ys);
       const spanX = maxX - minX || 1e-6;
       const spanY = maxY - minY || 1e-6;
       const pad = 26;

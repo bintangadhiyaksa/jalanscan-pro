@@ -16,6 +16,7 @@ import { REPORT_CSS } from "./style";
 import { classifyIri, iriGrade5, CONDITION_LABEL, type ConditionClass, type IriThresholds } from "@/lib/core/iri";
 import { trendLineSvg, iriHistogramSvg, LIGHT_THEME } from "@/lib/report/charts";
 import { fitCoefficient, judgeFit } from "@/lib/core/calibration";
+import { signedPct, relPct } from "@/lib/fmt";
 import type { Project, SessionMeta } from "@/lib/store/types";
 
 /** IRI ruas yang dianggap gawat darurat (butuh penanganan segera), m/km. */
@@ -318,20 +319,38 @@ export function projectReportHtml(project: Project, sessions: readonly SessionMe
       })
       .filter((x): x is { km: number; model: number; ref: number } => x !== null);
     const fit = fitCoefficient(pts);
-    const table = fit
-      ? `<table><thead><tr><th>Kilometer</th><th class="n">Acuan</th><th class="n">Aplikasi (×K)</th><th class="n">Selisih</th></tr></thead><tbody>${fit.residuals
-          .map(
-            (r) =>
-              `<tr><td class="n">KM ${r.km}–${r.km + 1}</td><td class="n">${r.ref.toFixed(2)}</td><td class="n">${(r.model * K).toFixed(2)}</td><td class="n">${r.errorPct >= 0 ? "+" : ""}${r.errorPct.toFixed(0)}%</td></tr>`,
-          )
-          .join("")}</tbody></table>`
-      : `<p class="note">Nilai acuan tersimpan belum beririsan dengan kilometer yang sudah disurvei.</p>`;
+    // Tabel memakai K YANG TERPASANG, bukan K hasil pencocokan ulang: pembaca
+    // laporan harus melihat selisih angka yang benar-benar dilaporkan aplikasi.
+    // Mencampur keduanya membuat kolom nilai dan kolom selisih saling bertentangan.
+    let sumAbsPct = 0;
+    const table = pts.length
+      ? `<table><thead><tr><th>Kilometer</th><th class="n">Acuan</th><th class="n">Aplikasi (×K)</th><th class="n">Selisih</th></tr></thead><tbody>${pts
+          .slice()
+          .sort((a, b) => a.km - b.km)
+          .map((p) => {
+            const applied = p.model * K;
+            const errPct = relPct(applied, p.ref) ?? 0;
+            sumAbsPct += Math.abs(errPct);
+            return `<tr><td class="n">KM ${p.km}–${p.km + 1}</td><td class="n">${p.ref.toFixed(2)}</td><td class="n">${applied.toFixed(2)}</td><td class="n">${signedPct(errPct)}</td></tr>`;
+          })
+          .join("")}</tbody></table>
+        <p class="note">Galat rata terhadap acuan dengan K terpasang: <b>${(sumAbsPct / pts.length).toFixed(1)}%</b>.</p>`
+      : `<p class="note">Nilai acuan tersimpan belum beririsan dengan kilometer yang sudah disurvei, sehingga mutu kalibrasi tak dapat diperiksa dari data ini.</p>`;
+
+    // Korelasi tak bergantung skala, jadi tetap sahih walau K terpasang berbeda
+    // dari hasil pencocokan ulang. Bila keduanya berbeda jauh, katakan terus terang.
     const verdict = fit ? `<p class="note">${esc(judgeFit(fit).message)}</p>` : "";
+    const drift =
+      fit && K > 0 && Math.abs(fit.k - K) / K > 0.05
+        ? `<p class="note">Catatan: koefisien yang terpasang (<b>${K}</b>) berbeda dari kecocokan terbaik untuk
+           data acuan saat ini (<b>${fit.k.toFixed(3)}</b>). Setel ulang K di aplikasi bila titik acuan sudah
+           bertambah sejak kalibrasi terakhir.</p>`
+        : "";
     calSection = `<h2>Kalibrasi skala</h2>
       <p class="note">Koefisien <b>K = ${K}</b> dicocokkan dengan kuadrat terkecil melalui titik asal terhadap
       ${refs.length} kilometer acuan. Yang menentukan kelayakan alat bukan nilai K melainkan korelasinya: bila
       korelasi tinggi, urutan dan proporsi kekasaran antar-kilometer sudah benar dan K hanya menggeser skala.</p>
-      ${table}${verdict}`;
+      ${table}${verdict}${drift}`;
   }
 
   return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

@@ -10,7 +10,7 @@
  * `onFail` agar pemanggil dapat jatuh ke MapLibre.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { loadGoogleMaps, GOOGLE_DARK_STYLE } from "@/lib/maps/google";
 import type { MapPoint } from "./MapCanvas";
 
@@ -62,9 +62,52 @@ export function GoogleRouteMap({
   const fitDoneRef = useRef(false);
   const pointsRef = useRef(points);
   const headingRef = useRef(heading);
-  pointsRef.current = points;
-  headingRef.current = heading;
   const [failed, setFailed] = useState(false);
+  // Ref ditulis di effect, bukan saat render: render harus bebas efek samping.
+  useEffect(() => {
+    pointsRef.current = points;
+  }, [points]);
+  useEffect(() => {
+    headingRef.current = heading;
+  }, [heading]);
+
+  /** Gambar ulang garis rute & penanda dari titik terkini. */
+  const redraw = useCallback(
+    (maps: typeof google.maps) => {
+      const map = mapRef.current;
+      if (!map) return;
+      const pts = pointsRef.current;
+
+      linesRef.current.forEach((l) => l.setMap(null));
+      linesRef.current = colorRuns(pts).map(
+        (run) =>
+          new maps.Polyline({
+            map,
+            path: run.path,
+            strokeColor: run.color,
+            strokeWeight: 5,
+            strokeOpacity: 0.95,
+          }),
+      );
+
+      const last = pts[pts.length - 1];
+      if (last && markerRef.current) {
+        markerRef.current.setPosition({ lat: last.lat, lng: last.lon });
+        const icon = markerRef.current.getIcon() as google.maps.Symbol;
+        markerRef.current.setIcon({ ...icon, rotation: headingRef.current });
+      }
+
+      if (live && last) {
+        map.moveCamera({ center: { lat: last.lat, lng: last.lon }, zoom: Math.max(map.getZoom() ?? 16, 16) });
+      } else if (!live && !fitDoneRef.current && pts.length > 1) {
+        fitDoneRef.current = true;
+        const bounds = new maps.LatLngBounds();
+        for (const p of pts) bounds.extend({ lat: p.lat, lng: p.lon });
+        map.fitBounds(bounds, 36);
+      }
+    },
+    [live],
+  );
 
   useEffect(() => {
     let disposed = false;
@@ -132,40 +175,6 @@ export function GoogleRouteMap({
     if (readyRef.current && window.google?.maps) redraw(window.google.maps);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [points, heading, live]);
-
-  function redraw(maps: typeof google.maps) {
-    const map = mapRef.current;
-    if (!map) return;
-    const pts = pointsRef.current;
-
-    linesRef.current.forEach((l) => l.setMap(null));
-    linesRef.current = colorRuns(pts).map(
-      (run) =>
-        new maps.Polyline({
-          map,
-          path: run.path,
-          strokeColor: run.color,
-          strokeWeight: 5,
-          strokeOpacity: 0.95,
-        }),
-    );
-
-    const last = pts[pts.length - 1];
-    if (last && markerRef.current) {
-      markerRef.current.setPosition({ lat: last.lat, lng: last.lon });
-      const icon = markerRef.current.getIcon() as google.maps.Symbol;
-      markerRef.current.setIcon({ ...icon, rotation: headingRef.current });
-    }
-
-    if (live && last) {
-      map.moveCamera({ center: { lat: last.lat, lng: last.lon }, zoom: Math.max(map.getZoom() ?? 16, 16) });
-    } else if (!live && !fitDoneRef.current && pts.length > 1) {
-      fitDoneRef.current = true;
-      const bounds = new maps.LatLngBounds();
-      for (const p of pts) bounds.extend({ lat: p.lat, lng: p.lon });
-      map.fitBounds(bounds, 36);
-    }
-  }
 
   if (failed) return null;
   return <div ref={containerRef} style={{ width: "100%", height }} className="routemap" />;

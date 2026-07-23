@@ -11,7 +11,7 @@
  * pemilihan `styleUrl`: ganti sumber gaya bila kelak memakai kunci Google.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type MapLibre from "maplibre-gl";
 import { MapCanvas, type MapPoint } from "./MapCanvas";
@@ -86,8 +86,51 @@ function MapLibreRouteMap({
   const headingRef = useRef(heading);
   const fitDoneRef = useRef(false);
   const [failed, setFailed] = useState(false);
-  pointsRef.current = points;
-  headingRef.current = heading;
+  // Titik & arah lewat ref agar peta membacanya tanpa dipasang ulang; ditulis di
+  // effect, sebab render harus bebas efek samping.
+  useEffect(() => {
+    pointsRef.current = points;
+  }, [points]);
+  useEffect(() => {
+    headingRef.current = heading;
+  }, [heading]);
+
+  /** Arahkan kamera & penanda mengikuti titik terakhir (dipakai beberapa effect). */
+  const applyView = useCallback(
+    (initial: boolean) => {
+      const m = mapRef.current;
+      if (!m) return;
+      const pts = pointsRef.current;
+      const last = pts[pts.length - 1];
+      if (last && markerRef.current) markerRef.current.setLngLat([last.lon, last.lat]);
+
+      if (live) {
+        // Peta heading-up: kendaraan selalu menghadap atas layar.
+        markerRef.current?.setRotation(0);
+        if (last) {
+          m.easeTo({
+            center: [last.lon, last.lat],
+            bearing: headingRef.current,
+            zoom: Math.max(m.getZoom(), 16),
+            pitch: 50,
+            duration: initial ? 0 : 600,
+          });
+        }
+      } else if (!fitDoneRef.current && pts.length > 1) {
+        // Utara-atas: penanda diputar ke arah tempuh.
+        markerRef.current?.setRotation(headingRef.current);
+        // Ringkasan: pas-kan seluruh rute sekali.
+        fitDoneRef.current = true;
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const p of pts) {
+          minX = Math.min(minX, p.lon); maxX = Math.max(maxX, p.lon);
+          minY = Math.min(minY, p.lat); maxY = Math.max(maxY, p.lat);
+        }
+        m.fitBounds([[minX, minY], [maxX, maxY]], { padding: 40, duration: 0, maxZoom: 17 });
+      }
+    },
+    [live],
+  );
 
   useEffect(() => {
     let disposed = false;
@@ -212,41 +255,6 @@ function MapLibreRouteMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [points, heading, live]);
 
-  function applyView(initial: boolean) {
-    const m = mapRef.current;
-    if (!m) return;
-    const pts = pointsRef.current;
-    const last = pts[pts.length - 1];
-    if (last && markerRef.current) markerRef.current.setLngLat([last.lon, last.lat]);
-
-    if (live) {
-      // Peta heading-up: kendaraan selalu menghadap atas layar.
-      markerRef.current?.setRotation(0);
-      if (last) {
-        m.easeTo({
-          center: [last.lon, last.lat],
-          bearing: headingRef.current,
-          zoom: Math.max(m.getZoom(), 16),
-          pitch: 50,
-          duration: initial ? 0 : 600,
-        });
-      }
-    } else if (!fitDoneRef.current && pts.length > 1) {
-      // Utara-atas: penanda diputar ke arah tempuh.
-      markerRef.current?.setRotation(headingRef.current);
-      // Ringkasan: pas-kan seluruh rute sekali.
-      fitDoneRef.current = true;
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const p of pts) {
-        minX = Math.min(minX, p.lon); maxX = Math.max(maxX, p.lon);
-        minY = Math.min(minY, p.lat); maxY = Math.max(maxY, p.lat);
-      }
-      m.fitBounds(
-        [[minX, minY], [maxX, maxY]],
-        { padding: 40, duration: 0, maxZoom: 17 },
-      );
-    }
-  }
 
   if (failed) {
     return <MapCanvas points={points} heading={heading} live={live} height={height} />;

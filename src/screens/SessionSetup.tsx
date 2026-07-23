@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useApp } from "@/state/AppContext";
 import { getProject, listSessions } from "@/lib/store/db";
 import type { Project, SessionMeta, Arah } from "@/lib/store/types";
-import { Field, TopBar, Segmented } from "@/components/ui";
+import { TopBar, Segmented } from "@/components/ui";
 import type { Nav } from "./nav";
 
 /** Urutan pass yang disarankan agar tiap kombinasi jalur×lajur tertutup. */

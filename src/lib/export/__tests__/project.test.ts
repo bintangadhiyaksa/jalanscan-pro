@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { projectMatrix, projectRollup, monthlyTrend, matrixCsv, projectReportHtml } from "../project";
+import { projectMatrix, projectRollup, monthlyTrend, matrixCsv, projectReportHtml, buildProjectZip } from "../project";
 import { DEFAULT_THRESHOLDS } from "@/lib/core/iri";
 import { DEFAULT_BUMP_THRESHOLDS } from "@/lib/core/bumps";
 import { DEFAULT_SPEED_POLICY } from "@/lib/core/speed";
@@ -166,5 +166,46 @@ describe("berkas laporan ruas", () => {
     const html = projectReportHtml(calibrated, sessions);
     expect(html).toContain("Kalibrasi skala");
     expect(html).toContain("7.50"); // nilai acuan tersandingkan
+  });
+
+  it("kolom nilai dan kolom selisih pada tabel kalibrasi memakai K yang sama", () => {
+    // Model KM 21 = rata dua lajur (5,6 + 9,9)/2 = 7,75 mentah. Dengan K = 2:
+    // tampil 15,50 dan selisih terhadap acuan 10,00 = +55%. Bila selisih diam-diam
+    // dihitung dari K hasil pencocokan ulang, angkanya tak akan cocok — persis
+    // cacat yang pernah terjadi.
+    const calibrated: Project = { ...project, iriCoefficient: 2, referenceIri: [{ km: 21, iri: 10 }] };
+    const html = projectReportHtml(calibrated, sessions);
+    const cal = html.slice(html.indexOf("Kalibrasi skala"), html.indexOf("Daftar sesi"));
+    expect(cal).toContain("15.50");
+    expect(cal).toContain("+55%");
+  });
+
+  it("selisih tepat nol ditulis 0%, bukan -0%", () => {
+    // Acuan disetel persis sama dengan keluaran model × K.
+    const exact: Project = { ...project, iriCoefficient: 1, referenceIri: [{ km: 21, iri: 7.75 }] };
+    const cal = projectReportHtml(exact, sessions);
+    expect(cal).toContain("0%");
+    expect(cal).not.toContain("-0%");
+  });
+
+  it("memberi tahu bila K terpasang menyimpang dari kecocokan terbaik data acuan", () => {
+    const stale: Project = { ...project, iriCoefficient: 3, referenceIri: [{ km: 21, iri: 8 }] };
+    expect(projectReportHtml(stale, sessions)).toContain("kecocokan terbaik");
+  });
+
+  it("terbit sebagai HTML utuh tanpa nilai rusak", () => {
+    const html = projectReportHtml(project, sessions);
+    expect(html.startsWith("<!doctype html>")).toBe(true);
+    expect(html.trimEnd().endsWith("</html>")).toBe(true);
+    for (const rusak of ["undefined", "NaN", "[object Object]"]) expect(html).not.toContain(rusak);
+  });
+
+  it("ZIP berisi laporan dan kedua CSV", async () => {
+    const blob = buildProjectZip(project, sessions);
+    expect(blob.size).toBeGreaterThan(1000);
+    const text = new TextDecoder().decode(new Uint8Array(await blob.arrayBuffer()));
+    for (const f of ["laporan_ruas.html", "iri_per_km_lajur.csv", "daftar_sesi.csv"]) {
+      expect(text).toContain(f);
+    }
   });
 });

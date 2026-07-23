@@ -8,6 +8,7 @@ import { fitCoefficient, judgeFit, type CalPoint, type CalVerdict } from "@/lib/
 import { projectMatrix, buildProjectZip, projectFolderName } from "@/lib/export/project";
 import { downloadBlob } from "@/lib/export/session";
 import { shareOrDownload } from "@/lib/share";
+import { signedPct } from "@/lib/fmt";
 import { formatStationing } from "@/lib/core/geo";
 import { classifyIri, iriGrade5, type ConditionClass } from "@/lib/core/iri";
 import { trendLineSvg, DARK_THEME } from "@/lib/report/charts";
@@ -163,9 +164,22 @@ export function ProjectDetail({ nav, projectId }: { nav: Nav; projectId: string 
     setLoading(false);
   };
 
+  // Muat awal. Penjaga `alive` mencegah hasil pembacaan proyek lama menimpa
+  // tampilan bila pengguna berpindah proyek sebelum pembacaan selesai.
   useEffect(() => {
-    reload();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (!vault) return;
+    let alive = true;
+    (async () => {
+      const p = await getProject(vault, projectId);
+      const ss = await listSessions(vault, projectId);
+      if (!alive) return;
+      setProject(p ?? null);
+      setSessions(ss);
+      setLoading(false);
+    })();
+    return () => {
+      alive = false;
+    };
   }, [vault, projectId]);
 
   const removeSession = async (id: string) => {
@@ -241,6 +255,18 @@ export function ProjectDetail({ nav, projectId }: { nav: Nav; projectId: string 
                   <Conclusion trend={trend} />
                 </>
               )}
+            </div>
+          )}
+
+          {/* Sesi lama belum menyimpan rekap per kilometer; membuka ringkasannya
+              sekali akan mengisinya (lihat Summary), lalu matriks muncul. */}
+          {!loading && sessions.length > 0 && matrix.rows.length === 0 && (
+            <div className="card card-pad" style={{ background: "var(--panel-2)" }}>
+              <div style={{ fontWeight: 600, fontSize: "0.88rem" }}>Matriks per kilometer belum tersedia</div>
+              <div className="muted" style={{ fontSize: "0.76rem", marginTop: 4, lineHeight: 1.5 }}>
+                Sesi yang direkam sebelum pembaruan ini belum menyimpan rekap per kilometer. Buka ringkasan
+                tiap sesi satu kali — rekapnya terisi otomatis, lalu matriks KM × lajur dan kalibrasi muncul di sini.
+              </div>
             </div>
           )}
 
@@ -338,8 +364,7 @@ export function ProjectDetail({ nav, projectId }: { nav: Nav; projectId: string 
                             color: Math.abs(res.errorPct) <= 15 ? "var(--baik)" : "var(--berat)",
                           }}
                         >
-                          {res.fitted.toFixed(2)} ({res.errorPct >= 0 ? "+" : ""}
-                          {res.errorPct.toFixed(0)}%)
+                          {res.fitted.toFixed(2)} ({signedPct(res.errorPct)})
                         </span>
                       )}
                     </div>

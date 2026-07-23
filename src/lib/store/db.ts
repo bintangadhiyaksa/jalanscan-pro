@@ -354,7 +354,6 @@ export async function getSessionVideo(
  * tiap kali); pemulihan menghasilkan sesi berisi data pengukuran saja.
  */
 export interface CheckpointInfo {
-  sessionId: string;
   projectId: string;
   operatorKey: string;
   arah: Arah;

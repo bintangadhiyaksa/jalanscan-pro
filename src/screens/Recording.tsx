@@ -27,7 +27,7 @@ import { planShot, DEFAULT_MOUNT } from "@/lib/core/geometry";
 import { estimateSampleHz } from "@/lib/recording/analysis";
 import { classifyIri, CONDITION_LABEL, type ConditionClass } from "@/lib/core/iri";
 import { fixQuality, formatStationing } from "@/lib/core/geo";
-import type { Project, Arah, SessionMeta, PhotoMeta } from "@/lib/store/types";
+import type { Project, Arah, SessionMeta, PhotoMeta, Sample } from "@/lib/store/types";
 import type { BumpEvent } from "@/lib/core/bumps";
 import { RouteMap } from "@/components/RouteMap";
 import type { MapPoint } from "@/components/MapCanvas";
@@ -68,6 +68,9 @@ export function Recording({
   const [sensorError, setSensorError] = useState<string | null>(null);
   const [videoNote, setVideoNote] = useState<string | null>(null);
   const [videoMb, setVideoMb] = useState<number | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  /** Terisi begitu sesi tersimpan — pembeda "sesi selamat" vs "sesi gagal". */
+  const [savedSessionId, setSavedSessionId] = useState<string | null>(null);
   const [storage, setStorage] = useState<{ verdict: StorageVerdict; message: string; persisted: boolean }>({
     verdict: "tidak_diketahui",
     message: "Memeriksa ruang penyimpanan…",
@@ -156,7 +159,6 @@ export function Recording({
         if (snapshot.samples.length > 0) {
           await saveCheckpoint(vault, {
             info: {
-              sessionId: `pulih_${Math.round(snapshot.samples[0].t)}`,
               projectId,
               operatorKey: identity.key,
               arah,
@@ -344,6 +346,22 @@ export function Recording({
     }
     cameraRef.current?.stop();
 
+    try {
+      await persistSession(samples, video);
+    } catch (err) {
+      // Kegagalan paling mungkin: kuota penyimpanan habis. Jangan tinggalkan
+      // operator menatap "menyimpan…" selamanya — katakan apa yang selamat dan
+      // apa langkah berikutnya.
+      setSaveError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  /** Menulis sesi, video, dan foto. Dipisah agar kegagalannya dapat ditangani utuh. */
+  const persistSession = async (
+    samples: Sample[],
+    video: { bytes: Uint8Array; mime: string } | null,
+  ) => {
+    if (!vault || !identity || !project || !settings) return;
     const bumps = bumpsRef.current;
     const analysis = analyzeSession(samples, project.thresholds, {
       coefficient: project.iriCoefficient ?? 1,
@@ -383,6 +401,12 @@ export function Recording({
     };
 
     await saveSession(vault, meta, samples, bumps);
+    // Data yang dijaga titik simpan (sampel + guncangan) kini sudah tersimpan
+    // sebagai sesi. Hapus SEKARANG, jangan menunggu foto/video selesai: bila
+    // penulisan foto gagal, titik simpan yang tertinggal akan menawarkan
+    // pemulihan sesi yang sebenarnya sudah tersimpan — dan menghasilkan duplikat.
+    await clearCheckpoint();
+    setSavedSessionId(sessionId);
     if (video) {
       try {
         await saveSessionVideo(vault, sessionId, video.bytes, video.mime);
@@ -434,8 +458,6 @@ export function Recording({
       await savePhoto(vault, pm, stamped.jpeg);
     }
 
-    // Sesi tersimpan utuh — titik simpan darurat tak lagi diperlukan.
-    await clearCheckpoint();
     nav.replace({ name: "summary", projectId, sessionId });
   };
 
@@ -457,6 +479,40 @@ export function Recording({
       </div>
 
       {/* Peringatan sensor (izin ditolak / tak ada data) */}
+      {saveError && (
+        <div
+          className="fade-in"
+          style={{ position: "absolute", inset: 0, zIndex: 21, display: "grid", placeItems: "center", padding: "1.2rem", background: "color-mix(in srgb, var(--ground) 80%, transparent)", backdropFilter: "blur(4px)" }}
+        >
+          <div className="card card-pad glass" style={{ maxWidth: "23rem" }}>
+            <div style={{ fontSize: "1.6rem", marginBottom: 8, textAlign: "center" }}>💾</div>
+            <h2 style={{ margin: "0 0 0.4rem", fontSize: "1.05rem" }}>
+              {savedSessionId ? "Sesi tersimpan, sebagian lampiran gagal" : "Gagal menyimpan sesi"}
+            </h2>
+            <p className="muted" style={{ fontSize: "0.83rem", margin: "0 0 0.6rem", lineHeight: 1.55 }}>
+              {savedSessionId
+                ? "Data pengukuran (IRI, guncangan, jejak) sudah aman tersimpan. Yang gagal ditulis hanya sebagian foto atau video — kemungkinan ruang penyimpanan habis."
+                : "Data pengukuran BELUM tersimpan sebagai sesi, tetapi masih utuh di titik simpan darurat. Kosongkan ruang penyimpanan, lalu pulihkan lewat banner di layar utama."}
+            </p>
+            <p className="mono muted" style={{ fontSize: "0.7rem", margin: "0 0 0.9rem", wordBreak: "break-word" }}>{saveError}</p>
+            <div style={{ display: "flex", gap: 8 }}>
+              {savedSessionId ? (
+                <button
+                  className="btn btn-primary btn-block"
+                  onClick={() => nav.replace({ name: "summary", projectId, sessionId: savedSessionId! })}
+                >
+                  Buka ringkasan
+                </button>
+              ) : (
+                <button className="btn btn-primary btn-block" onClick={() => nav.reset({ name: "home" })}>
+                  Ke layar utama
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {sensorError && (
         <div
           className="fade-in"

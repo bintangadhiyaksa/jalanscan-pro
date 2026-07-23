@@ -56,19 +56,17 @@ interface AppApi extends AppState {
 const Ctx = createContext<AppApi | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
+  // Mulai langsung di layar masuk: tak ada masuk otomatis karena kunci vault tak
+  // dapat dipulihkan tanpa kata sandi, jadi tak ada apa pun yang perlu ditunggu.
+  // (Status "loading" tetap ada untuk keadaan lain yang memerlukannya.)
   const [state, setState] = useState<AppState>({
-    status: "loading",
+    status: "login",
     identity: null,
     vault: null,
     settings: null,
     calibration: null,
   });
   const vaultRef = useRef<Vault | null>(null);
-
-  // Tak ada masuk otomatis: kunci vault tak dapat dipulihkan tanpa kata sandi.
-  useEffect(() => {
-    setState((s) => ({ ...s, status: "login" }));
-  }, []);
 
   // Terapkan tema terpilih ke elemen akar.
   useEffect(() => {

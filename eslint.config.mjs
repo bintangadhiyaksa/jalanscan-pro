@@ -13,6 +13,17 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
   ]),
+  {
+    rules: {
+      // Awalan garis bawah menandai nilai yang sengaja dibuang — terutama saat
+      // memisahkan field rahasia lewat destructuring (lihat db.strip): yang
+      // dibuang justru harus disebut namanya agar maksudnya terbaca.
+      "@typescript-eslint/no-unused-vars": [
+        "warn",
+        { argsIgnorePattern: "^_", varsIgnorePattern: "^_", ignoreRestSiblings: true },
+      ],
+    },
+  },
 ]);
 
 export default eslintConfig;

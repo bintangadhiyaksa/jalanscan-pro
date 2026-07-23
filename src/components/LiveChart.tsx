@@ -74,7 +74,6 @@ export function LiveChart({
       const h = height;
       const line = css.getPropertyValue("--line-soft").trim() || "#1b252b";
       const ink4 = css.getPropertyValue("--ink-4").trim() || "#5d6d75";
-      const ink2 = css.getPropertyValue("--ink-2").trim() || "#b3c1c7";
       const marka = css.getPropertyValue("--marka").trim() || "#ffc23c";
 
       ctx.clearRect(0, 0, w, h);
