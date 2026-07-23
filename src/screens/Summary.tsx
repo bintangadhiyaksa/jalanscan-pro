@@ -15,7 +15,7 @@ import { analyzeSession, bumpSignatureSeries, type SessionAnalysis } from "@/lib
 import { buildSessionZip, downloadBlob, sessionFolderName } from "@/lib/export/session";
 import type { TrackPoint } from "@/lib/core/geo";
 import { formatStationing } from "@/lib/core/geo";
-import { CONDITION_LABEL, iriGrade5, type ConditionClass } from "@/lib/core/iri";
+import { CONDITION_LABEL, iriGrade5, classifyIri, type ConditionClass } from "@/lib/core/iri";
 import {
   deviationGraphSvg,
   iriBarsSvg,
@@ -123,6 +123,22 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
     [samples],
   );
   const kmFromStart = (m: number) => (m / 1000).toFixed(2);
+  // Agregasi IRI per kilometer — untuk dibandingkan langsung dgn data acuan ruas.
+  const perKm = useMemo(() => {
+    if (!analysis) return [] as { km: number; iri: number; lengthM: number }[];
+    const bins = new Map<number, { iriLen: number; len: number }>();
+    for (const s of analysis.sections) {
+      const km = Math.floor(s.startM / 1000);
+      const len = s.endM - s.startM;
+      const b = bins.get(km) ?? { iriLen: 0, len: 0 };
+      b.iriLen += s.iri * len;
+      b.len += len;
+      bins.set(km, b);
+    }
+    return [...bins.entries()]
+      .sort((x, y) => x[0] - y[0])
+      .map(([km, b]) => ({ km, iri: b.len > 0 ? b.iriLen / b.len : 0, lengthM: b.len }));
+  }, [analysis]);
   const topBumps = useMemo(() => [...bumps].sort((x, y) => y.normalizedG - x.normalizedG), [bumps]);
   const photoForBump = (distanceM: number): PhotoMeta | undefined => {
     let best: PhotoMeta | undefined;
@@ -411,6 +427,23 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
                   </div>
                 );
               })}
+
+              {perKm.length > 0 && (
+                <div className="card" style={{ overflow: "hidden" }}>
+                  <div className="label" style={{ padding: "0.8rem 0.9rem 0.2rem" }}>IRI per kilometer</div>
+                  <div className="muted" style={{ fontSize: "0.7rem", padding: "0 0.9rem 0.5rem" }}>
+                    Bandingkan langsung dengan data acuan ruasmu untuk cek akurasi.
+                  </div>
+                  {perKm.map((k) => (
+                    <div key={k.km} style={{ display: "flex", alignItems: "center", gap: "0.6rem", padding: "0.5rem 0.9rem", borderTop: "1px solid var(--line-soft)" }}>
+                      <span style={{ width: 7, height: 20, borderRadius: 2, background: CONDITION_COLOR[classifyIri(k.iri, project.thresholds)], flexShrink: 0 }} />
+                      <span className="mono" style={{ flex: 1, fontSize: "0.8rem" }}>KM {k.km}–{k.km + 1}</span>
+                      <span className="mono" style={{ fontWeight: 700, width: 52, textAlign: "right" }}>{k.iri.toFixed(2)}</span>
+                      <span className="muted mono" style={{ fontSize: "0.66rem", width: 74, textAlign: "right" }}>{iriGrade5(k.iri).en}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div className="card" style={{ overflow: "hidden" }}>
                 <div className="label" style={{ padding: "0.8rem 0.9rem 0.4rem" }}>Tabel seksi 100 m</div>
