@@ -17,6 +17,13 @@ const COMBOS: { arah: Arah; lajur: string }[] = [
 
 const LANES = ["kiri", "tengah", "kanan"];
 
+/**
+ * Penamaan lajur ala jalan tol: l = left, r = right, angka = nomor lajur
+ * (l1 = lajur 1 dari kiri). Dipakai agar hasil bisa disandingkan dengan lembar
+ * IRI resmi pengelola yang memakai kode L1/R1. Selalu huruf kecil.
+ */
+const TOL_LANES = ["l1", "l2", "l3", "r1", "r2", "r3"];
+
 export function SessionSetup({ nav, projectId }: { nav: Nav; projectId: string }) {
   const { vault, calibration } = useApp();
   const [project, setProject] = useState<Project | null>(null);
@@ -83,6 +90,31 @@ export function SessionSetup({ nav, projectId }: { nav: Nav; projectId: string }
               onChange={setLajur}
               options={LANES.map((l) => ({ value: l, label: l }))}
             />
+            <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 7, alignItems: "center" }}>
+              <span className="muted" style={{ fontSize: "0.7rem" }}>kode tol:</span>
+              {TOL_LANES.map((l) => (
+                <button
+                  key={l}
+                  type="button"
+                  className="btn mono"
+                  onClick={() => setLajur(l)}
+                  style={{
+                    minHeight: 30,
+                    padding: "0.2rem 0.6rem",
+                    fontSize: "0.74rem",
+                    background: lajur === l ? "var(--marka)" : "transparent",
+                    color: lajur === l ? "var(--marka-ink)" : "var(--ink-2)",
+                    border: lajur === l ? "none" : "1px solid var(--line)",
+                  }}
+                >
+                  {l}
+                </button>
+              ))}
+            </div>
+            <div className="muted" style={{ fontSize: "0.68rem", marginTop: 5 }}>
+              l = kiri (left), r = kanan (right), angka = nomor lajur — samakan dengan
+              penamaan pada lembar IRI pengelola ruas.
+            </div>
           </div>
 
           {/* Matriks kombinasi jalur×lajur */}

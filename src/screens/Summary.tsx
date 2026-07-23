@@ -10,8 +10,9 @@ import {
   listPhotos,
   getPhotoBytes,
   saveProject,
+  updateSessionMeta,
 } from "@/lib/store/db";
-import { analyzeSession, bumpSignatureSeries, type SessionAnalysis } from "@/lib/recording/analysis";
+import { analyzeSession, bumpSignatureSeries, perKmIri, type SessionAnalysis } from "@/lib/recording/analysis";
 import { buildSessionZip, downloadBlob, sessionFolderName } from "@/lib/export/session";
 import type { TrackPoint } from "@/lib/core/geo";
 import { formatStationing } from "@/lib/core/geo";
@@ -83,14 +84,24 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
       const ph = await listPhotos(vault, sessionId);
       setPhotos(ph);
       if (p) {
-        setAnalysis(
-          analyzeSession(smp, p.thresholds, {
-            coefficient: p.iriCoefficient ?? 1,
-            sectionLengthM: settings?.sectionLengthM ?? 100,
-            fineLengthM: settings?.segmentLengthM ?? 25,
-            concernCount: settings?.concernCount ?? 10,
-          }),
-        );
+        const a = analyzeSession(smp, p.thresholds, {
+          coefficient: p.iriCoefficient ?? 1,
+          sectionLengthM: settings?.sectionLengthM ?? 100,
+          fineLengthM: settings?.segmentLengthM ?? 25,
+          concernCount: settings?.concernCount ?? 10,
+        });
+        setAnalysis(a);
+        // Sesi lama belum menyimpan rekap per kilometer; lengkapi sekali di sini
+        // agar matriks KM × lajur di layar proyek juga memuat sesi tersebut.
+        if (m && !m.perKm && a.sections.length > 0) {
+          const filled = { ...m, perKm: perKmIri(a, p.staOffsetM) };
+          try {
+            await updateSessionMeta(vault, filled);
+            setMeta(filled);
+          } catch {
+            /* gagal melengkapi bukan alasan menggagalkan tampilan ringkasan */
+          }
+        }
       }
       const urls: Record<string, string> = {};
       for (const photo of ph.slice(0, 40)) {
@@ -123,22 +134,16 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
     [samples],
   );
   const kmFromStart = (m: number) => (m / 1000).toFixed(2);
-  // Agregasi IRI per kilometer — untuk dibandingkan langsung dgn data acuan ruas.
+  // Agregasi IRI per kilometer absolut — untuk disandingkan dgn data acuan ruas.
   const perKm = useMemo(() => {
-    if (!analysis) return [] as { km: number; iri: number; lengthM: number }[];
-    const bins = new Map<number, { iriLen: number; len: number }>();
-    for (const s of analysis.sections) {
-      const km = Math.floor(s.startM / 1000);
-      const len = s.endM - s.startM;
-      const b = bins.get(km) ?? { iriLen: 0, len: 0 };
-      b.iriLen += s.iri * len;
-      b.len += len;
-      bins.set(km, b);
-    }
-    return [...bins.entries()]
-      .sort((x, y) => x[0] - y[0])
-      .map(([km, b]) => ({ km, iri: b.len > 0 ? b.iriLen / b.len : 0, lengthM: b.len }));
-  }, [analysis]);
+    if (!analysis || !project) return [] as { km: number; iri: number; lengthM: number }[];
+    const K = project.iriCoefficient ?? 1;
+    return perKmIri(analysis, project.staOffsetM).map((k) => ({
+      km: k.km,
+      iri: k.iriRaw * K,
+      lengthM: k.lengthM,
+    }));
+  }, [analysis, project]);
   const topBumps = useMemo(() => [...bumps].sort((x, y) => y.normalizedG - x.normalizedG), [bumps]);
   const photoForBump = (distanceM: number): PhotoMeta | undefined => {
     let best: PhotoMeta | undefined;
@@ -437,7 +442,12 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
                   {perKm.map((k) => (
                     <div key={k.km} style={{ display: "flex", alignItems: "center", gap: "0.6rem", padding: "0.5rem 0.9rem", borderTop: "1px solid var(--line-soft)" }}>
                       <span style={{ width: 7, height: 20, borderRadius: 2, background: CONDITION_COLOR[classifyIri(k.iri, project.thresholds)], flexShrink: 0 }} />
-                      <span className="mono" style={{ flex: 1, fontSize: "0.8rem" }}>KM {k.km}–{k.km + 1}</span>
+                      <span className="mono" style={{ flex: 1, fontSize: "0.8rem" }}>
+                        KM {k.km}–{k.km + 1}
+                        {k.lengthM < 950 && (
+                          <span className="muted" style={{ fontSize: "0.66rem" }}> · sebagian ({(k.lengthM / 1000).toFixed(2)} km)</span>
+                        )}
+                      </span>
                       <span className="mono" style={{ fontWeight: 700, width: 52, textAlign: "right" }}>{k.iri.toFixed(2)}</span>
                       <span className="muted mono" style={{ fontSize: "0.66rem", width: 74, textAlign: "right" }}>{iriGrade5(k.iri).en}</span>
                     </div>

@@ -33,7 +33,7 @@ import { staticMapUrl, osmLink } from "@/lib/maps/staticmap";
 import { DEFAULT_MOUNT, type MountGeometry } from "@/lib/core/geometry";
 import type { Vault } from "@/lib/store/crypto";
 import type { Project, SessionMeta, Sample, PhotoMeta } from "@/lib/store/types";
-import { bumpSignatureSeries, type SessionAnalysis } from "@/lib/recording/analysis";
+import { bumpSignatureSeries, perKmIri, type SessionAnalysis } from "@/lib/recording/analysis";
 import { getPhotoBytes, getSessionVideo } from "@/lib/store/db";
 
 export interface SessionBundle {
@@ -47,26 +47,19 @@ export interface SessionBundle {
   mount?: MountGeometry;
 }
 
-/** Agregasi seksi menjadi bin 1 km (untuk "laporan per kilometer"). */
+/**
+ * Agregasi seksi menjadi bin 1 km (untuk "laporan per kilometer"). Nomor KM
+ * mengikuti STA awal ruas agar sebaris dengan lembar acuan pengelola jalan.
+ */
 function perKmBins(
   a: SessionAnalysis,
   thresholds: IriThresholds,
+  staOffsetM: number,
 ): { km: number; iri: number; condition: ConditionClass; lengthM: number }[] {
-  const bins = new Map<number, { iriLen: number; len: number }>();
-  for (const s of a.sections) {
-    const km = Math.floor(s.startM / 1000);
-    const len = s.endM - s.startM;
-    const b = bins.get(km) ?? { iriLen: 0, len: 0 };
-    b.iriLen += s.iri * len;
-    b.len += len;
-    bins.set(km, b);
-  }
-  const out: { km: number; iri: number; condition: ConditionClass; lengthM: number }[] = [];
-  for (const [km, b] of [...bins.entries()].sort((x, y) => x[0] - y[0])) {
-    const iri = b.len > 0 ? b.iriLen / b.len : 0;
-    out.push({ km, iri, condition: classifyIri(iri, thresholds), lengthM: b.len });
-  }
-  return out;
+  return perKmIri(a, staOffsetM).map((k) => {
+    const iri = k.iriRaw * (a.coefficient || 1);
+    return { km: k.km, iri, condition: classifyIri(iri, thresholds), lengthM: k.lengthM };
+  });
 }
 
 const COND_ORDER: ConditionClass[] = ["baik", "sedang", "rusak_ringan", "rusak_berat"];
@@ -129,6 +122,26 @@ function sectionsCsv(a: SessionAnalysis, staOffset: number): string {
       formatStationing(s.startM + staOffset), formatStationing(s.endM + staOffset),
       (s.endM - s.startM).toFixed(1), s.iri.toFixed(2), CONDITION_LABEL[s.condition],
       s.sumAbsDevMm.toFixed(1), s.peakDevMm.toFixed(1), s.meanSpeedKmh.toFixed(1),
+    ]);
+  }
+  return csv(rows);
+}
+
+/** Rekap IRI per kilometer — untuk disandingkan dgn lembar acuan pengelola ruas. */
+function perKmCsv(
+  a: SessionAnalysis,
+  meta: SessionMeta,
+  thresholds: IriThresholds,
+  staOffset: number,
+): string {
+  const rows: unknown[][] = [
+    ["km", "segmen", "arah", "lajur", "iri_m_per_km", "kondisi", "kelas_internasional", "panjang_terekam_km", "penuh"],
+  ];
+  for (const k of perKmBins(a, thresholds, staOffset)) {
+    rows.push([
+      k.km, `KM ${k.km}-${k.km + 1}`, meta.arah, meta.lajur, k.iri.toFixed(2),
+      CONDITION_LABEL[k.condition], iriGrade5(k.iri).en,
+      (k.lengthM / 1000).toFixed(3), k.lengthM >= 950 ? "ya" : "tidak",
     ]);
   }
   return csv(rows);
@@ -392,8 +405,25 @@ function buildWorkbook(project: Project, b: SessionBundle): Blob {
     ]),
   ];
 
+  // Sheet — IRI per kilometer: lembar yang paling mudah disandingkan dengan
+  // data resmi pengelola ruas (satu baris per KM, sekolom dengan lajur pass ini).
+  const perKm: Cell[][] = [
+    [H("KM"), H("Segmen"), H("Lajur"), H("IRI m/km"), H("Kondisi"), H("Kelas int'l"), H("Panjang terekam km"), H("Penuh?")],
+    ...perKmBins(a, project.thresholds, staOffset).map((k) => [
+      { v: k.km, s: "int" } as Cell,
+      { v: `KM ${k.km}–${k.km + 1}` } as Cell,
+      { v: `${b.meta.arah} / ${b.meta.lajur}` } as Cell,
+      { v: Number(k.iri.toFixed(2)), s: COND_STYLE[k.condition] } as Cell,
+      { v: CONDITION_LABEL[k.condition] } as Cell,
+      { v: iriGrade5(k.iri).en } as Cell,
+      num(k.lengthM / 1000),
+      { v: k.lengthM >= 950 ? "penuh" : "sebagian" } as Cell,
+    ]),
+  ];
+
   const sheets: Sheet[] = [
     { name: "Ringkasan", rows: ringkasan, colWidths: [26, 22, 12] },
+    { name: "IRI per KM", rows: perKm, colWidths: [7, 14, 12, 10, 13, 12, 16, 10], freezeRows: 1 },
     { name: "Seksi 100m", rows: seksi, colWidths: [12, 12, 11, 10, 13, 10, 10, 10], freezeRows: 1 },
     { name: "Anomali", rows: anomali, colWidths: [12, 10, 10, 12, 10, 12, 10, 12, 12], freezeRows: 1 },
   ];
@@ -510,16 +540,19 @@ function reportHtml(
     : "";
 
   // Laporan per kilometer.
-  const kmBins = perKmBins(a, project.thresholds);
+  const kmBins = perKmBins(a, project.thresholds, off);
   const perKmRows = kmBins
     .map(
       (k) =>
-        `<tr><td class="n">KM ${k.km}–${k.km + 1}</td><td class="n" style="color:${CONDITION_HEX[k.condition]};font-weight:600">${k.iri.toFixed(2)}</td><td>${CONDITION_LABEL[k.condition]} · ${iriGrade5(k.iri).en}</td><td class="n">${(k.lengthM / 1000).toFixed(2)}</td></tr>`,
+        `<tr><td class="n">KM ${k.km}–${k.km + 1}</td><td class="n" style="color:${CONDITION_HEX[k.condition]};font-weight:600">${k.iri.toFixed(2)}</td><td>${CONDITION_LABEL[k.condition]} · ${iriGrade5(k.iri).en}</td><td class="n">${(k.lengthM / 1000).toFixed(2)}</td><td>${k.lengthM >= 950 ? "penuh" : "sebagian"}</td></tr>`,
     )
     .join("");
   const perKmSection = kmBins.length
     ? `<h2>Laporan per kilometer</h2>
-      <table><thead><tr><th>Segmen</th><th class="n">IRI m/km</th><th>Kondisi (lokal · int'l)</th><th class="n">Panjang km</th></tr></thead><tbody>${perKmRows}</tbody></table>`
+      <p class="note">Nomor kilometer mengikuti STA awal ruas (${formatStationing(off)}), sehingga sebaris dengan
+      lembar IRI pengelola jalan. Baris bertanda <b>sebagian</b> belum terekam satu kilometer penuh — jangan
+      dibandingkan langsung dengan nilai acuan per kilometer.</p>
+      <table><thead><tr><th>Segmen</th><th class="n">IRI m/km</th><th>Kondisi (lokal · int'l)</th><th class="n">Panjang km</th><th>Cakupan</th></tr></thead><tbody>${perKmRows}</tbody></table>`
     : "";
 
   const distRows = COND_ORDER.map(
@@ -585,6 +618,7 @@ body{font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-seri
 .wrap{max-width:60rem;margin:0 auto;padding:2rem 1.4rem}
 h1{font-size:1.5rem;margin:0 0 .2rem}h2{font-size:1.05rem;margin:1.8rem 0 .7rem;padding-bottom:.3rem;border-bottom:2px solid var(--line)}
 .sub{color:var(--muted);margin:0 0 1.2rem}
+.note{color:var(--muted);font-size:.8rem;margin:.1rem 0 .7rem;line-height:1.5}
 .plate{display:inline-block;border:1px solid var(--line);border-radius:5px;padding:.25rem .5rem;font:600 .68rem/1 monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
 .kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:.7rem;margin:1rem 0}
 .kpi>div{border:1px solid var(--line);border-radius:8px;padding:.7rem .9rem;background:var(--panel)}
@@ -796,6 +830,10 @@ export async function buildSessionZip(
     { path: `${folder}/ringkasan.json`, data: summaryJson(project, bundle) },
     { path: `${folder}/sampel_mentah.csv`, data: samplesCsv(bundle.samples, staOffset) },
     { path: `${folder}/seksi_iri.csv`, data: sectionsCsv(bundle.analysis, staOffset) },
+    {
+      path: `${folder}/iri_per_km.csv`,
+      data: perKmCsv(bundle.analysis, bundle.meta, project.thresholds, staOffset),
+    },
     { path: `${folder}/anomali.csv`, data: bumpsCsv(bundle.bumps, staOffset) },
     { path: `${folder}/foto_lokasi.csv`, data: photosCsv(bundle.photos, staOffset) },
     {

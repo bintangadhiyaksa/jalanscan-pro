@@ -225,6 +225,17 @@ export async function saveSession(
   await tx("bumps", "readwrite", (s) => s.put({ sessionId: meta.id, sealed: sealedBumps }));
 }
 
+/**
+ * Perbarui metadata sesi saja (sampel & anomali tidak disentuh). Dipakai untuk
+ * melengkapi data turunan pada sesi lama tanpa menyandikan ulang ribuan sampel.
+ */
+export async function updateSessionMeta(vault: Vault, meta: SessionMeta): Promise<void> {
+  const sealed = await vault.seal(meta);
+  await tx("sessions", "readwrite", (s) =>
+    s.put({ id: meta.id, projectId: meta.projectId, sealed }),
+  );
+}
+
 export async function getSessionBumps(vault: Vault, sessionId: string): Promise<BumpEvent[]> {
   const rec = await tx<{ sealed: Sealed } | undefined>("bumps", "readonly", (s) => s.get(sessionId));
   return rec ? vault.open<BumpEvent[]>(rec.sealed) : [];

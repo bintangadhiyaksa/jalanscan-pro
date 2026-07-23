@@ -14,7 +14,7 @@ import { notify } from "@/lib/notify";
 import { stampPhoto, clockOf } from "@/lib/recording/stamp";
 import { Recorder, type LiveTelemetry, type PhotoCapture } from "@/lib/recording/recorder";
 import { startCamera, startSimulatedCamera, type CameraController } from "@/lib/recording/camera";
-import { analyzeSession } from "@/lib/recording/analysis";
+import { analyzeSession, perKmIri } from "@/lib/recording/analysis";
 import { planShot, DEFAULT_MOUNT } from "@/lib/core/geometry";
 import { estimateSampleHz } from "@/lib/recording/analysis";
 import { classifyIri, CONDITION_LABEL, type ConditionClass } from "@/lib/core/iri";
@@ -294,6 +294,7 @@ export function Recording({
       },
       calibrationId: calibration?.id,
       videoMime: video?.mime,
+      perKm: perKmIri(analysis, project.staOffsetM),
     };
 
     await saveSession(vault, meta, samples, bumps);

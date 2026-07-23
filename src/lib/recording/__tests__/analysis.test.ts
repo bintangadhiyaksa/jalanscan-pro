@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { analyzeSession } from "../analysis";
+import { analyzeSession, perKmIri } from "../analysis";
 import { DEFAULT_THRESHOLDS } from "@/lib/core/iri";
 import { GRAVITY } from "@/lib/core/orientation";
 import type { Sample } from "@/lib/store/types";
@@ -105,5 +105,51 @@ describe("analisis sesi diperkaya", () => {
     const short = analyzeSession(samples.slice(0, 10), DEFAULT_THRESHOLDS);
     expect(short.iri).toBe(0);
     expect(short.sections).toHaveLength(0);
+  });
+});
+
+describe("rekap IRI per kilometer", () => {
+  const samples = makeSamples({ seconds: 150, hz: 60, speedKmh: 60, roughness: 0.06 });
+  const a = analyzeSession(samples, DEFAULT_THRESHOLDS, { sectionLengthM: 100 });
+
+  it("mengembalikan nilai mentah, bebas dari koefisien K", () => {
+    const k1 = perKmIri(a, 0);
+    const k2 = perKmIri(
+      analyzeSession(samples, DEFAULT_THRESHOLDS, { sectionLengthM: 100, coefficient: 3 }),
+      0,
+    );
+    expect(k1.length).toBeGreaterThan(0);
+    expect(k2).toHaveLength(k1.length);
+    for (let i = 0; i < k1.length; i++) expect(k2[i].iriRaw).toBeCloseTo(k1[i].iriRaw, 6);
+  });
+
+  it("menomori kilometer menurut STA awal ruas", () => {
+    expect(perKmIri(a, 0)[0].km).toBe(0);
+    expect(perKmIri(a, 21_000)[0].km).toBe(21); // survei mulai KM 21 → baris pertama KM 21
+  });
+
+  it("membagi seksi yang melewati batas kilometer ke kedua kilometer", () => {
+    // STA awal 950 m: seksi 100 m pertama terbelah 50 m di KM 0 dan 50 m di KM 1.
+    const bins = perKmIri(a, 950);
+    expect(bins[0].km).toBe(0);
+    expect(bins[0].lengthM).toBeCloseTo(50, 6);
+    // Total panjang tetap kekal setelah pembelahan.
+    const total = bins.reduce((s, k) => s + k.lengthM, 0);
+    const sectionTotal = a.sections.reduce((s, x) => s + (x.endM - x.startM), 0);
+    expect(total).toBeCloseTo(sectionTotal, 6);
+  });
+
+  it("merata-rata tertimbang panjang di dalam satu kilometer", () => {
+    const bins = perKmIri(a, 0);
+    const km0 = bins[0];
+    const inKm0 = a.sections.filter((s) => s.startM < 1000);
+    let num = 0;
+    let den = 0;
+    for (const s of inKm0) {
+      const len = Math.min(s.endM, 1000) - s.startM;
+      num += s.iri * len;
+      den += len;
+    }
+    expect(km0.iriRaw).toBeCloseTo(num / den, 6);
   });
 });

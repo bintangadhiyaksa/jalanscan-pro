@@ -80,6 +80,61 @@ function groupByPeriod(sessions: SessionMeta[], period: Period): PeriodGroup[] {
   return out.sort((a, b) => (a.key < b.key ? 1 : -1)); // terbaru dulu
 }
 
+/** Satu kolom matriks: satu kombinasi arah × lajur, mis. "A · L1". */
+interface LaneCol {
+  key: string;
+  label: string;
+}
+
+interface KmRow {
+  km: number;
+  /** IRI (sudah × K) per kolom lajur; kosong bila lajur itu belum disurvei. */
+  cells: Map<string, { iri: number; partial: boolean }>;
+  avg: number;
+}
+
+/**
+ * Rakit matriks KM × lajur dari rekap per kilometer tiap sesi — bentuk yang sama
+ * dengan lembar acuan pengelola jalan ("KM 21 L1 = 5,6"). Bila satu lajur direkam
+ * beberapa kali, nilai kilometer tersebut dirata-rata tertimbang panjang.
+ */
+function kmMatrix(sessions: SessionMeta[], coefficient: number): { cols: LaneCol[]; rows: KmRow[] } {
+  const colMap = new Map<string, string>();
+  const acc = new Map<number, Map<string, { iriLen: number; len: number }>>();
+  for (const s of sessions) {
+    if (!s.perKm?.length) continue;
+    const key = `${s.arah}-${s.lajur}`;
+    colMap.set(key, `${s.arah} · ${s.lajur}`);
+    for (const k of s.perKm) {
+      if (k.lengthM <= 0) continue;
+      const row = acc.get(k.km) ?? new Map();
+      const cell = row.get(key) ?? { iriLen: 0, len: 0 };
+      cell.iriLen += k.iriRaw * k.lengthM;
+      cell.len += k.lengthM;
+      row.set(key, cell);
+      acc.set(k.km, row);
+    }
+  }
+  const cols = [...colMap.entries()]
+    .map(([key, label]) => ({ key, label }))
+    .sort((a, b) => a.label.localeCompare(b.label, "id"));
+  const rows: KmRow[] = [...acc.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([km, row]) => {
+      const cells = new Map<string, { iri: number; partial: boolean }>();
+      let sum = 0;
+      let n = 0;
+      for (const [key, c] of row) {
+        const iri = (c.len > 0 ? c.iriLen / c.len : 0) * coefficient;
+        cells.set(key, { iri, partial: c.len < 950 });
+        sum += iri;
+        n++;
+      }
+      return { km, cells, avg: n > 0 ? sum / n : 0 };
+    });
+  return { cols, rows };
+}
+
 export function ProjectDetail({ nav, projectId }: { nav: Nav; projectId: string }) {
   const { vault } = useApp();
   const [project, setProject] = useState<Project | null>(null);
@@ -92,6 +147,10 @@ export function ProjectDetail({ nav, projectId }: { nav: Nav; projectId: string 
   const trend = useMemo(
     () => [...groups].filter((g) => g.avgIri > 0).reverse().map((g) => ({ label: g.label, value: g.avgIri })),
     [groups],
+  );
+  const matrix = useMemo(
+    () => kmMatrix(sessions, project?.iriCoefficient ?? 1),
+    [sessions, project],
   );
   const overall = useMemo(() => {
     let iriW = 0, len = 0, spd = 0;
@@ -175,6 +234,61 @@ export function ProjectDetail({ nav, projectId }: { nav: Nav; projectId: string 
                   <Conclusion trend={trend} />
                 </>
               )}
+            </div>
+          )}
+
+          {/* Matriks KM × lajur — sebentuk lembar acuan pengelola jalan. */}
+          {matrix.rows.length > 0 && project && (
+            <div className="card" style={{ overflow: "hidden" }}>
+              <div style={{ padding: "0.8rem 0.9rem 0.1rem" }}>
+                <div className="label">IRI per kilometer × lajur (m/km)</div>
+                <div className="muted" style={{ fontSize: "0.7rem", marginTop: 2 }}>
+                  Gabungan seluruh sesi. Nomor KM mengikuti STA awal ruas; nilai bertanda{" "}
+                  <span className="mono">*</span> berarti kilometer itu belum terekam penuh.
+                </div>
+              </div>
+              <div style={{ overflowX: "auto", padding: "0.6rem 0.9rem 0.9rem" }} className="thin-scroll">
+                <table className="mono" style={{ borderCollapse: "collapse", fontSize: "0.76rem", minWidth: "100%" }}>
+                  <thead>
+                    <tr>
+                      <th style={{ textAlign: "left", padding: "0.3rem 0.5rem 0.4rem 0", whiteSpace: "nowrap" }}>KM</th>
+                      {matrix.cols.map((c) => (
+                        <th key={c.key} style={{ textAlign: "right", padding: "0.3rem 0.5rem 0.4rem", whiteSpace: "nowrap" }}>
+                          {c.label}
+                        </th>
+                      ))}
+                      <th style={{ textAlign: "right", padding: "0.3rem 0 0.4rem 0.5rem", whiteSpace: "nowrap" }}>Rata</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {matrix.rows.map((r) => (
+                      <tr key={r.km} style={{ borderTop: "1px solid var(--line-soft)" }}>
+                        <td style={{ padding: "0.34rem 0.5rem 0.34rem 0", whiteSpace: "nowrap" }}>
+                          {r.km}–{r.km + 1}
+                        </td>
+                        {matrix.cols.map((c) => {
+                          const cell = r.cells.get(c.key);
+                          return (
+                            <td key={c.key} style={{ textAlign: "right", padding: "0.34rem 0.5rem", whiteSpace: "nowrap" }}>
+                              {cell ? (
+                                <b style={{ color: CONDITION_COLOR[classifyIri(cell.iri, project.thresholds)] }}>
+                                  {cell.iri.toFixed(2)}
+                                  {cell.partial && <span className="muted">*</span>}
+                                </b>
+                              ) : (
+                                <span className="muted">–</span>
+                              )}
+                            </td>
+                          );
+                        })}
+                        <td style={{ textAlign: "right", padding: "0.34rem 0 0.34rem 0.5rem", whiteSpace: "nowrap", fontWeight: 700 }}>
+                          {r.avg.toFixed(2)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 

@@ -88,6 +88,50 @@ export interface SessionAnalysis {
 }
 
 /**
+ * Rekap IRI satu kilometer penuh — bentuk yang dipakai lembar acuan ruas tol
+ * (mis. "KM 21 lajur L1 = 5,6 m/km"), agar hasil aplikasi dapat disandingkan
+ * langsung dengan data resmi pengelola jalan.
+ */
+export interface KmIri {
+  /** Nomor kilometer absolut: floor((STA awal ruas + jarak tempuh) / 1000). */
+  km: number;
+  /** IRI kilometer ini SEBELUM dikali koefisien K, m/km. */
+  iriRaw: number;
+  /** Panjang jalan yang benar-benar terekam di dalam kilometer ini, meter. */
+  lengthM: number;
+}
+
+/**
+ * Kelompokkan seksi menjadi IRI per kilometer absolut.
+ *
+ * Seksi yang melewati batas kilometer dipotong dan panjangnya dibagi ke kedua
+ * kilometer, sehingga rata-rata tetap tertimbang panjang meski panjang seksi
+ * tidak habis membagi 1000 m. Nilai dikembalikan MENTAH (dibagi K) supaya masih
+ * sah dipakai kembali bila koefisien kalibrasi proyek berubah kemudian.
+ */
+export function perKmIri(analysis: SessionAnalysis, staOffsetM = 0): KmIri[] {
+  const K = analysis.coefficient || 1;
+  const bins = new Map<number, { iriLen: number; len: number }>();
+  for (const s of analysis.sections) {
+    let at = s.startM + staOffsetM;
+    const end = s.endM + staOffsetM;
+    while (at < end) {
+      const km = Math.floor(at / 1000);
+      const stop = Math.min(end, (km + 1) * 1000);
+      const len = stop - at;
+      const b = bins.get(km) ?? { iriLen: 0, len: 0 };
+      b.iriLen += (s.iri / K) * len;
+      b.len += len;
+      bins.set(km, b);
+      at = stop;
+    }
+  }
+  return [...bins.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([km, b]) => ({ km, iriRaw: b.len > 0 ? b.iriLen / b.len : 0, lengthM: b.len }));
+}
+
+/**
  * Deret percepatan vertikal di sekitar satu waktu (mis. puncak guncangan),
  * dari −windowS sampai +windowS detik. Dipakai membuat grafik tanda-tangan bump.
  */

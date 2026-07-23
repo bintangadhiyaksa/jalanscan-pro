@@ -12,6 +12,7 @@ import type { SpeedPolicy } from "@/lib/core/speed";
 import type { MountCalibration } from "@/lib/core/orientation";
 import type { MountGeometry } from "@/lib/core/geometry";
 import type { EIriCalibration } from "@/lib/core/iri";
+import type { KmIri } from "@/lib/recording/analysis";
 
 /** Identitas operator. Untuk sekarang lokal; kelak dapat ditautkan ke akun Google. */
 export interface Identity {
@@ -80,6 +81,12 @@ export interface SessionMeta {
   calibrationId?: string;
   /** Tipe MIME video mentah bila direkam (mis. "video/webm"); jika tidak, absen. */
   videoMime?: string;
+  /**
+   * IRI tiap kilometer absolut, nilai MENTAH (sebelum dikali K). Disimpan agar
+   * matriks KM × lajur di layar proyek dapat dirakit tanpa memuat ulang seluruh
+   * sampel tiap sesi. Absen pada sesi lama; diisi otomatis saat sesi dibuka.
+   */
+  perKm?: KmIri[];
   /** Sidik ringkas terverifikasi, dari manifest bertanda tangan. */
   digest?: string;
 }
