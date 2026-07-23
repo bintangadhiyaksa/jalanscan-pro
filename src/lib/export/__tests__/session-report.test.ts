@@ -35,7 +35,7 @@ const project: Project = {
   ],
 };
 
-function drive(seconds: number): Sample[] {
+function drive(seconds: number, roughness = 0.06): Sample[] {
   const out: Sample[] = [];
   let dist = 0;
   let pink = 0;
@@ -49,7 +49,7 @@ function drive(seconds: number): Sample[] {
     pink = 0.95 * pink + rand();
     out.push({
       t: 1.7e12 + (i / 60) * 1000,
-      az: 0.06 * (pink + 0.4 * Math.sin(dist / 2.5)) * GRAVITY,
+      az: roughness * (pink + 0.4 * Math.sin(dist / 2.5)) * GRAVITY,
       roll: 0,
       pitch: 0,
       yaw: 90,
@@ -66,8 +66,8 @@ function drive(seconds: number): Sample[] {
 /** Vault palsu: sesi tanpa foto & video tak pernah menyentuh penyimpanan. */
 const vault = {} as Vault;
 
-async function buildReport() {
-  const samples = drive(120);
+async function buildReport(roughness = 0.06) {
+  const samples = drive(120, roughness);
   const analysis = analyzeSession(samples, project.thresholds, { coefficient: project.iriCoefficient });
   const meta: SessionMeta = {
     id: "s",
@@ -150,5 +150,26 @@ describe("perakitan ekspor sesi", () => {
   it("menyatakan apa adanya kilometer acuan yang tak dilalui sesi ini", async () => {
     const { html } = await buildReport();
     expect(html).toContain("tak dilalui sesi ini");
+  });
+
+  it("perintah kerja peran memakai kilometer absolut, sebaris dengan STA-nya", async () => {
+    // Jalan sengaja dibuat kasar agar ada kerusakan yang masuk perintah kerja.
+    const { text } = await buildReport(0.3);
+    expect(text).toContain("peran/asset_perbaikan.csv");
+    // Kolom KM pada perintah kerja tak boleh dihitung dari titik mulai: kru
+    // lapangan membaca KM bersebelahan dengan STA, dan "KM 0,40 · STA 21+400"
+    // akan mengirim mereka ke tempat yang salah.
+    const start = text.indexOf("prioritas;km;sta;");
+    expect(start).toBeGreaterThan(-1);
+    const baris = text
+      .slice(start, start + 4000)
+      .split("\r\n")
+      .filter((l) => /^(GAWAT DARURAT|\d+);/.test(l));
+    expect(baris.length).toBeGreaterThan(0); // jangan lulus hanya karena tabelnya kosong
+    for (const l of baris.slice(0, 5)) {
+      const [, km, sta] = l.split(";");
+      expect(sta).toContain("+");
+      expect(Math.floor(Number(km))).toBe(Number(sta.split("+")[0]));
+    }
   });
 });

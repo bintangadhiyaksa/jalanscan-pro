@@ -76,8 +76,11 @@ export function NewProject({ nav }: { nav: Nav }) {
               Ruas tersimpan sebagai: <b>{roadName}</b>
             </div>
           )}
-          <Field label="STA awal" hint="Stationing titik mulai, format KM+M.">
-            <input className="input mono" value={sta} onChange={(e) => setSta(e.target.value)} placeholder="0+000" />
+          <Field
+            label="STA awal"
+            hint="Stationing titik mulai, format KM+M. Ini yang menentukan penomoran kilometer di laporan: isi 21+000 bila survei dimulai di KM 21, agar hasilnya sebaris dengan lembar IRI pengelola ruas."
+          >
+            <input className="input mono" value={sta} onChange={(e) => setSta(e.target.value)} placeholder="21+000" />
           </Field>
 
           <div className="field">

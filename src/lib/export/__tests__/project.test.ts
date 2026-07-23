@@ -110,6 +110,19 @@ describe("rangkuman ruas", () => {
     expect(roll.bumpCount).toBe(7);
   });
 
+  it("memakai lajur TERBURUK, bukan rata antar-lajur, agar lajur rusak tak tersembunyi", () => {
+    // KM 21: satu lajur 9,8 (sangat buruk) dan satu lajur 3,0 (baik). Rata = 6,4
+    // dan tak akan masuk daftar — padahal lajur 9,8 jelas membahayakan.
+    const mixed = [
+      session({ id: "a", lajur: "l1", perKm: [{ km: 21, iriRaw: 9.8, lengthM: 1000 }] }),
+      session({ id: "b", lajur: "r1", perKm: [{ km: 21, iriRaw: 3.0, lengthM: 1000 }] }),
+    ];
+    const roll = projectRollup(mixed, projectMatrix(mixed, 1));
+    expect(roll.urgent).toHaveLength(1);
+    expect(roll.urgent[0].iri).toBeCloseTo(9.8, 9);
+    expect(roll.urgent[0].lane).toBe("A · l1"); // lajur yang harus ditangani ikut disebut
+  });
+
   it("mendaftar kilometer gawat darurat, terparah dulu", () => {
     const many = [
       session({ id: "a", perKm: [{ km: 21, iriRaw: 8.0, lengthM: 1000 }] }),

@@ -113,8 +113,13 @@ export interface ProjectRollup {
   bumpCount: number;
   firstAt: number;
   lastAt: number;
-  /** Kilometer dengan IRI ≥ URGENT_IRI, terurut terparah dulu. */
-  urgent: { km: number; iri: number }[];
+  /**
+   * Kilometer yang punya SETIDAKNYA SATU lajur ≥ URGENT_IRI, terparah dulu.
+   * Sengaja memakai lajur terburuk, bukan rata antar-lajur: satu lajur rusak
+   * berat tetap membahayakan pengguna jalan walau lajur sebelahnya mulus, dan
+   * perata-rataan akan menyembunyikannya dari daftar penanganan.
+   */
+  urgent: { km: number; iri: number; lane: string }[];
 }
 
 export function projectRollup(sessions: readonly SessionMeta[], matrix: ProjectMatrix): ProjectRollup {
@@ -134,9 +139,20 @@ export function projectRollup(sessions: readonly SessionMeta[], matrix: ProjectM
     first = Math.min(first, s.startedAt);
     last = Math.max(last, s.endedAt ?? s.startedAt);
   }
+  const laneLabel = new Map(matrix.cols.map((c) => [c.key, c.label]));
   const urgent = matrix.rows
-    .filter((r) => r.avg >= URGENT_IRI)
-    .map((r) => ({ km: r.km, iri: r.avg }))
+    .map((r) => {
+      let worst = 0;
+      let key = "";
+      for (const [k, c] of r.cells) {
+        if (c.iri > worst) {
+          worst = c.iri;
+          key = k;
+        }
+      }
+      return { km: r.km, iri: worst, lane: laneLabel.get(key) ?? key };
+    })
+    .filter((u) => u.iri >= URGENT_IRI)
     .sort((a, b) => b.iri - a.iri);
   return {
     sessionCount: sessions.length,
@@ -270,14 +286,16 @@ export function projectReportHtml(project: Project, sessions: readonly SessionMe
 
   const urgentSection = roll.urgent.length
     ? `<h2>Prioritas penanganan</h2>
-       <p class="note">Kilometer dengan IRI rata ≥ ${URGENT_IRI} m/km (kelas Sangat Buruk), terparah lebih dulu.</p>
-       <table><thead><tr><th>Kilometer</th><th class="n">IRI m/km</th><th>Kelas</th></tr></thead><tbody>${roll.urgent
+       <p class="note">Kilometer yang punya setidaknya satu lajur dengan IRI ≥ ${URGENT_IRI} m/km (kelas Sangat Buruk),
+       terparah lebih dulu. Yang dipakai adalah <b>lajur terburuk</b>, bukan rata antar-lajur: satu lajur rusak berat
+       tetap membahayakan pengguna jalan walau lajur sebelahnya mulus.</p>
+       <table><thead><tr><th>Kilometer</th><th>Lajur terburuk</th><th class="n">IRI m/km</th><th>Kelas</th></tr></thead><tbody>${roll.urgent
          .map(
            (u) =>
-             `<tr class="urg"><td class="n">KM ${u.km}–${u.km + 1}</td><td class="n"><b>${u.iri.toFixed(2)}</b></td><td>${iriGrade5(u.iri).en}</td></tr>`,
+             `<tr class="urg"><td class="n">KM ${u.km}–${u.km + 1}</td><td>${esc(u.lane)}</td><td class="n"><b>${u.iri.toFixed(2)}</b></td><td>${iriGrade5(u.iri).en}</td></tr>`,
          )
          .join("")}</tbody></table>`
-    : `<h2>Prioritas penanganan</h2><p class="note">Tidak ada kilometer yang mencapai ambang gawat darurat (IRI ≥ ${URGENT_IRI} m/km) pada survei ini.</p>`;
+    : `<h2>Prioritas penanganan</h2><p class="note">Tidak ada lajur yang mencapai ambang gawat darurat (IRI ≥ ${URGENT_IRI} m/km) pada survei ini.</p>`;
 
   const trend = monthlyTrend(sessions);
   const trendSection =

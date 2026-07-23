@@ -227,6 +227,7 @@ function photosCsv(photos: PhotoMeta[], staOffset: number): string {
 const URGENT_IRI = 7.5;
 
 interface DamageItem {
+  /** Kilometer ABSOLUT (sudah memperhitungkan STA awal ruas), bukan dari titik mulai. */
   km: number;
   sta: string;
   lat?: number;
@@ -254,7 +255,7 @@ function collectDamages(project: Project, b: SessionBundle): DamageItem[] {
   for (const bp of b.bumps) {
     if (bp.severity === "ringan") continue;
     items.push({
-      km: bp.distanceM / 1000,
+      km: (bp.distanceM + off) / 1000,
       sta: formatStationing(bp.distanceM + off),
       lat: bp.latitude,
       lon: bp.longitude,
@@ -271,7 +272,7 @@ function collectDamages(project: Project, b: SessionBundle): DamageItem[] {
     const midM = (s.startM + s.endM) / 2;
     const near = nearestTrack(b.track, midM);
     items.push({
-      km: s.startM / 1000,
+      km: (s.startM + off) / 1000,
       sta: formatStationing(s.startM + off),
       lat: near?.latitude,
       lon: near?.longitude,
@@ -289,7 +290,7 @@ function rolePackets(project: Project, b: SessionBundle, folder: string): Array<
   const urgent = damages.filter((d) => d.urgent);
 
   const dmgRows = (list: DamageItem[]): unknown[][] => [
-    ["prioritas", "km_dari_start", "sta", "jenis", "keparahan", "nilai", "lat", "lon"],
+    ["prioritas", "km", "sta", "jenis", "keparahan", "nilai", "lat", "lon"],
     ...list.map((d, i) => [
       d.urgent ? "GAWAT DARURAT" : `${i + 1}`,
       d.km.toFixed(2), d.sta, d.jenis, d.keparahan, d.nilai,
@@ -526,7 +527,7 @@ function reportHtml(
       const coord = bp.latitude != null && bp.longitude != null
         ? `<a href="${osmLink(bp.latitude, bp.longitude)}">${bp.latitude.toFixed(5)}, ${bp.longitude.toFixed(5)}</a>`
         : "-";
-      return `<tr><td class="n">${i + 1}</td><td class="n">${(bp.distanceM / 1000).toFixed(2)}</td><td>${formatStationing(bp.distanceM + off)}</td><td style="color:${bp.severity === "berat" ? "#d23b2e" : bp.severity === "sedang" ? "#e0641f" : "#d99000"};font-weight:600">${BUMP_LABEL[bp.severity]}</td><td class="n">${bp.normalizedG.toFixed(2)}</td><td class="n">${bp.speedKmh.toFixed(0)}</td><td>${coord}</td></tr>`;
+      return `<tr><td class="n">${i + 1}</td><td class="n">${((bp.distanceM + off) / 1000).toFixed(2)}</td><td>${formatStationing(bp.distanceM + off)}</td><td style="color:${bp.severity === "berat" ? "#d23b2e" : bp.severity === "sedang" ? "#e0641f" : "#d99000"};font-weight:600">${BUMP_LABEL[bp.severity]}</td><td class="n">${bp.normalizedG.toFixed(2)}</td><td class="n">${bp.speedKmh.toFixed(0)}</td><td>${coord}</td></tr>`;
     })
     .join("");
 
@@ -544,7 +545,7 @@ function reportHtml(
         : `<div class="cphoto noimg">tanpa GPS</div>`;
       const coord = hasGps ? `${(bp.latitude as number).toFixed(5)}, ${(bp.longitude as number).toFixed(5)}` : "-";
       return `<div class="concern${bp.severity === "berat" ? " urgent" : ""}">
-        <div class="chead"><b style="color:${bp.severity === "berat" ? "#ec008c" : "#e0641f"}">${bp.severity === "berat" ? "⚠ " : ""}${BUMP_LABEL[bp.severity]}${bp.severity === "berat" ? " — perlu pembenahan" : ""}</b> · KM ${(bp.distanceM / 1000).toFixed(2)} dari start
+        <div class="chead"><b style="color:${bp.severity === "berat" ? "#ec008c" : "#e0641f"}">${bp.severity === "berat" ? "⚠ " : ""}${BUMP_LABEL[bp.severity]}${bp.severity === "berat" ? " — perlu pembenahan" : ""}</b> · KM ${((bp.distanceM + off) / 1000).toFixed(2)}
           <span class="muted">STA ${formatStationing(bp.distanceM + off)} · ${bp.normalizedG.toFixed(2)} g · ${bp.speedKmh.toFixed(0)} km/j · ${coord}</span></div>
         <div class="cbody3">
           <figure class="cell"><figcaption>Foto HP (rewind)</figcaption>${photoCell}</figure>
@@ -621,14 +622,14 @@ function reportHtml(
   const concerns = a.concerns
     .map((c) => {
       const photo = concernPhotos[`${c.rank}`];
-      const midKm = ((c.startM + c.endM) / 2 / 1000).toFixed(2);
+      const midKm = (((c.startM + c.endM) / 2 + off) / 1000).toFixed(2);
       const coord = c.midLat != null && c.midLon != null ? `${c.midLat.toFixed(5)}, ${c.midLon.toFixed(5)}` : "";
       const thumb = c.midLat != null && c.midLon != null && routeLL.length > 1
         ? locationThumbSvg(routeLL, { lat: c.midLat, lon: c.midLon }, { theme: th, height: 150 })
         : "";
       return `<div class="concern">
         <div class="chead">#${c.rank} <b style="color:${CONDITION_HEX[c.condition]}">IRI ${c.iri.toFixed(2)} m/km</b>
-          <span class="muted">KM ${midKm} dari start · STA ${formatStationing(c.startM + off)}–${formatStationing(c.endM + off)} · ${c.meanSpeedKmh.toFixed(0)} km/j · ${CONDITION_LABEL[c.condition]}</span></div>
+          <span class="muted">KM ${midKm} · STA ${formatStationing(c.startM + off)}–${formatStationing(c.endM + off)} · ${c.meanSpeedKmh.toFixed(0)} km/j · ${CONDITION_LABEL[c.condition]}</span></div>
         <div class="cmeta">Ʃ|Δ|: <b>${c.sumAbsDevMm.toFixed(1)} mm</b> &nbsp; Peak: <b>${c.peakDevMm.toFixed(1)} mm</b>${coord ? ` &nbsp; <span class="muted">${coord}</span>` : ""}</div>
         <div class="cbody">
           ${photo ? `<img class="cphoto" src="${photo}" alt="foto lubang #${c.rank}"/>` : thumb ? `<div class="cphoto">${thumb}</div>` : `<div class="cphoto noimg">tanpa foto</div>`}

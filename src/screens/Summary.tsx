@@ -134,7 +134,9 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
     () => trackFromSamples(samples).map((p) => ({ lat: p.latitude, lon: p.longitude })),
     [samples],
   );
-  const kmFromStart = (m: number) => (m / 1000).toFixed(2);
+  // Kilometer ABSOLUT (ikut STA awal ruas) agar sama dengan laporan dan lembar
+  // acuan pengelola; STA tetap ditampilkan di tabel seksi untuk rincian meter.
+  const kmAbs = (m: number) => ((m + (project?.staOffsetM ?? 0)) / 1000).toFixed(2);
   // Agregasi IRI per kilometer absolut — untuk disandingkan dgn data acuan ruas.
   const perKm = useMemo(() => {
     if (!analysis || !project) return [] as { km: number; iri: number; lengthM: number }[];
@@ -416,7 +418,7 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
                     <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
                       <span className="mono muted">#{c.rank}</span>
                       <b className="mono" style={{ color: CONDITION_COLOR[c.condition] }}>IRI {c.iri.toFixed(2)}</b>
-                      <span className="mono muted" style={{ fontSize: "0.74rem" }}>KM {kmFromStart((c.startM + c.endM) / 2)} dari start · {c.meanSpeedKmh.toFixed(0)} km/j</span>
+                      <span className="mono muted" style={{ fontSize: "0.74rem" }}>KM {kmAbs((c.startM + c.endM) / 2)} · {c.meanSpeedKmh.toFixed(0)} km/j</span>
                     </div>
                     <div className="mono muted" style={{ fontSize: "0.7rem", marginTop: 2 }}>
                       STA {formatStationing(c.startM + off)}–{formatStationing(c.endM + off)}
@@ -491,7 +493,7 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
                       url={photoUrls[p.id]}
                       badge={p.severity ?? "lubang"}
                       badgeClass="berat"
-                      sub={`KM ${kmFromStart(p.distanceM)}`}
+                      sub={`KM ${kmAbs(p.distanceM)}`}
                       sub2={p.leadTime != null ? `↩ ${p.leadTime.toFixed(2)}s` : undefined}
                     />
                   ))}
@@ -509,7 +511,7 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
                       url={photoUrls[p.id]}
                       badge={p.label ? p.label : "KM"}
                       badgeClass="netral"
-                      sub={`KM ${kmFromStart(p.distanceM)}`}
+                      sub={`KM ${kmAbs(p.distanceM)}`}
                     />
                   ))}
                 </div>
@@ -528,8 +530,8 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
                   <div key={b.id} className="card card-pad">
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                       <BumpChip severity={b.severity} />
-                      <b className="mono">KM {kmFromStart(b.distanceM)}</b>
-                      <span className="mono muted" style={{ fontSize: "0.72rem" }}>dari start · {b.normalizedG.toFixed(2)} g · {b.speedKmh.toFixed(0)} km/j</span>
+                      <b className="mono">KM {kmAbs(b.distanceM)}</b>
+                      <span className="mono muted" style={{ fontSize: "0.72rem" }}>{b.normalizedG.toFixed(2)} g · {b.speedKmh.toFixed(0)} km/j</span>
                     </div>
                     <div className="mono muted" style={{ fontSize: "0.68rem", margin: "3px 0 8px" }}>
                       STA {formatStationing(b.distanceM + off)}
@@ -541,7 +543,7 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
                         <div className="label" style={{ fontSize: "0.54rem", marginBottom: 3 }}>Foto HP</div>
                         {url ? (
                           // eslint-disable-next-line @next/next/no-img-element
-                          <img src={url} alt={`lubang KM ${kmFromStart(b.distanceM)}`} style={{ width: "100%", borderRadius: 6, maxHeight: 130, objectFit: "cover" }} />
+                          <img src={url} alt={`lubang KM ${kmAbs(b.distanceM)}`} style={{ width: "100%", borderRadius: 6, maxHeight: 130, objectFit: "cover" }} />
                         ) : (
                           <div className="muted" style={{ fontSize: "0.68rem" }}>tanpa foto</div>
                         )}
