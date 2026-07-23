@@ -11,6 +11,7 @@ import {
 } from "@/lib/sensors/stream";
 import { requestMotion } from "@/lib/sensors/permissions";
 import { notify } from "@/lib/notify";
+import { stampPhoto, clockOf } from "@/lib/recording/stamp";
 import { Recorder, type LiveTelemetry, type PhotoCapture } from "@/lib/recording/recorder";
 import { startCamera, startSimulatedCamera, type CameraController } from "@/lib/recording/camera";
 import { analyzeSession } from "@/lib/recording/analysis";
@@ -304,9 +305,29 @@ export function Recording({
       }
     }
 
-    // Simpan foto (metadata + bingkai terenkripsi).
+    // Simpan foto: beri CAP (jam · KM · koordinat · ruas/lajur) lalu enkripsi.
+    const dirText =
+      project.origin && project.destination
+        ? arah === "A"
+          ? `${project.origin} → ${project.destination}`
+          : `${project.destination} → ${project.origin}`
+        : `arah ${arah}`;
+
     for (let i = 0; i < photosRef.current.length; i++) {
       const p = photosRef.current[i];
+      const km = (p.distanceM / 1000).toFixed(2);
+      const title =
+        p.kind === "kilometer"
+          ? `${(p.label ?? "").toUpperCase()} KM ${km}`
+          : `LUBANG ${(p.bump?.severity ?? "").toUpperCase()} · KM ${km}`;
+      const lines = [
+        title,
+        `${clockOf(p.t)}  ·  KM ${km}  ·  ${p.speedKmh.toFixed(0)} km/j`,
+        p.lat != null && p.lon != null ? `${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}` : "GPS tidak tersedia",
+        `${project.roadName} · ${dirText} · lajur ${lajur}`,
+      ];
+      const stamped = await stampPhoto(p.frame, lines, p.kind === "anomali" ? "#ff5a5f" : "#ffc23c");
+
       const pm: PhotoMeta = {
         id: newId("pho"),
         sessionId,
@@ -319,11 +340,12 @@ export function Recording({
         bumpId: p.bump?.id,
         severity: p.bump?.severity,
         leadTime: p.leadTime,
-        width: p.frame.width,
-        height: p.frame.height,
+        label: p.label,
+        width: stamped.width,
+        height: stamped.height,
         mime: "image/jpeg",
       };
-      await savePhoto(vault, pm, p.frame.jpeg);
+      await savePhoto(vault, pm, stamped.jpeg);
     }
 
     nav.replace({ name: "summary", projectId, sessionId });

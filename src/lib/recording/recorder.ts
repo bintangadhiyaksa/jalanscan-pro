@@ -98,6 +98,8 @@ export interface PhotoCapture {
   speedKmh: number;
   bump?: BumpEvent;
   leadTime?: number;
+  /** Untuk foto kilometer: "awal" atau "akhir" ruas kilometer tersebut. */
+  label?: string;
 }
 
 export interface RecorderCallbacks {
@@ -127,6 +129,8 @@ const SEVERITY_RANK: Record<BumpSeverity, number> = { ringan: 1, sedang: 2, bera
 
 const TELEMETRY_INTERVAL_MS = 66; // ~15 Hz
 const RMS_WINDOW_S = 1.5;
+/** Jarak sebelum batas kilometer berikutnya untuk memotret "akhir km", meter. */
+const KM_END_OFFSET_M = 40;
 
 export class Recorder {
   private readonly source: SensorSource;
@@ -152,6 +156,7 @@ export class Recorder {
   private headingDeg = 0;
   private lastTelemetryAt = 0;
   private lastRoutinePhotoM = 0;
+  private kmEndDone = false;
 
   private rmsSquares: number[] = [];
   private rmsMax = 0;
@@ -338,14 +343,20 @@ export class Recorder {
     });
     if (bump) this.handleBump(bump);
 
-    // 7. Foto rutin per jarak (dipicu odometer, bukan waktu).
-    if (
-      this.cfg.photoIntervalM > 0 &&
-      shouldCaptureRoutine(this.distanceM, this.lastRoutinePhotoM, this.cfg.photoIntervalM)
-    ) {
-      this.lastRoutinePhotoM =
-        Math.floor(this.distanceM / this.cfg.photoIntervalM) * this.cfg.photoIntervalM;
-      this.captureRoutine(m.t);
+    // 7. Foto rutin per kilometer: satu di AWAL km, satu di AKHIR km.
+    const interval = this.cfg.photoIntervalM;
+    if (interval > 0) {
+      if (shouldCaptureRoutine(this.distanceM, this.lastRoutinePhotoM, interval)) {
+        this.lastRoutinePhotoM = Math.floor(this.distanceM / interval) * interval;
+        this.kmEndDone = false;
+        this.captureRoutine(m.t, "awal");
+      }
+      // Akhir km: sedikit sebelum batas berikutnya, agar tetap di dalam km itu.
+      const endAt = this.lastRoutinePhotoM + interval - KM_END_OFFSET_M;
+      if (!this.kmEndDone && this.distanceM >= endAt && endAt > 0) {
+        this.kmEndDone = true;
+        this.captureRoutine(m.t, "akhir");
+      }
     }
 
     // 8. Simpan sampel laju penuh untuk pascaproses.
@@ -397,7 +408,7 @@ export class Recorder {
     }
   }
 
-  private captureRoutine(t: number): void {
+  private captureRoutine(t: number, label: "awal" | "akhir"): void {
     if (!this.grabber?.available) return;
     const frame = this.grabber.grabNow();
     if (!frame) return;
@@ -410,6 +421,7 @@ export class Recorder {
       lat: this.lastFix?.lat,
       lon: this.lastFix?.lon,
       speedKmh: this.speedKmh,
+      label,
     });
   }
 

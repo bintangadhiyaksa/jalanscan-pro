@@ -455,7 +455,13 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
               ) : (
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
                   {kmPhotos.map((p) => (
-                    <PhotoCell key={p.id} url={photoUrls[p.id]} badge="KM" badgeClass="netral" sub={`KM ${kmFromStart(p.distanceM)}`} />
+                    <PhotoCell
+                      key={p.id}
+                      url={photoUrls[p.id]}
+                      badge={p.label ? p.label : "KM"}
+                      badgeClass="netral"
+                      sub={`KM ${kmFromStart(p.distanceM)}`}
+                    />
                   ))}
                 </div>
               )}

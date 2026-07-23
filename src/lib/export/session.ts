@@ -150,13 +150,16 @@ function bumpsCsv(bumps: BumpEvent[], staOffset: number): string {
 
 function photosCsv(photos: PhotoMeta[], staOffset: number): string {
   const rows: unknown[][] = [
-    ["id", "jenis", "km_dari_start", "sta", "lat", "lon", "kecepatan_kmj", "keparahan", "mundur_dtk", "berkas"],
+    ["id", "jenis", "posisi", "waktu_iso", "km_dari_start", "sta", "lat", "lon", "kecepatan_kmj", "keparahan", "mundur_dtk", "berkas"],
   ];
   for (const p of photos) {
     const folder = p.kind === "kilometer" ? "foto/kilometer" : "foto/lubang";
-    const name = p.kind === "kilometer" ? `km_${formatStationing(p.distanceM + staOffset).replace("+", "_")}.jpg` : `lubang_${p.bumpId ?? p.id}.jpg`;
+    const name =
+      p.kind === "kilometer"
+        ? `km_${formatStationing(p.distanceM + staOffset).replace("+", "_")}${p.label ? `_${p.label}` : ""}.jpg`
+        : `lubang_${p.bumpId ?? p.id}.jpg`;
     rows.push([
-      p.id, p.kind, (p.distanceM / 1000).toFixed(3), formatStationing(p.distanceM + staOffset),
+      p.id, p.kind, p.label ?? "", iso(p.t), (p.distanceM / 1000).toFixed(3), formatStationing(p.distanceM + staOffset),
       p.lat?.toFixed(6) ?? "", p.lon?.toFixed(6) ?? "", p.speedKmh.toFixed(1),
       p.severity ?? "", p.leadTime != null ? p.leadTime.toFixed(2) : "", `${folder}/${name}`,
     ]);
@@ -426,7 +429,7 @@ function reportHtml(
   project: Project,
   b: SessionBundle,
   concernPhotos: Record<string, string>,
-  kmPhotos: { sta: string; uri: string }[],
+  kmPhotos: { sta: string; uri: string; label?: string; km: string }[],
   anomaliPhotos: { distanceM: number; bumpId?: string; uri: string }[],
 ): string {
   const a = b.analysis;
@@ -553,8 +556,11 @@ function reportHtml(
     .join("");
 
   const kmGallery = kmPhotos.length
-    ? `<h2>Foto per kilometer (${kmPhotos.length})</h2><div class="kmgrid">${kmPhotos
-        .map((p) => `<figure><img src="${p.uri}" alt="km ${p.sta}"/><figcaption>STA ${p.sta}</figcaption></figure>`)
+    ? `<h2>Foto per kilometer (${kmPhotos.length}) — awal &amp; akhir tiap KM</h2><div class="kmgrid">${kmPhotos
+        .map(
+          (p) =>
+            `<figure><img src="${p.uri}" alt="km ${p.sta}"/><figcaption>${p.label ? `<b>${p.label.toUpperCase()}</b> ` : ""}KM ${p.km} · STA ${p.sta}</figcaption></figure>`,
+        )
         .join("")}</div>`
     : "";
 
@@ -718,7 +724,7 @@ export async function buildSessionZip(
   // Foto: dekripsi, tulis ke sub-folder terpisah lubang/kilometer, dan siapkan
   // data-URI untuk disematkan di laporan HTML.
   const anomaliByDist: { distanceM: number; bumpId?: string; uri: string }[] = [];
-  const kmPhotos: { sta: string; uri: string }[] = [];
+  const kmPhotos: { sta: string; uri: string; label?: string; km: string }[] = [];
   const files: Array<{ path: string; data: Uint8Array | string }> = [];
 
   for (const p of bundle.photos) {
@@ -727,8 +733,9 @@ export async function buildSessionZip(
     const uri = bytesToDataUri(bytes, p.mime);
     if (p.kind === "kilometer") {
       const sta = formatStationing(p.distanceM + staOffset);
-      files.push({ path: `${folder}/foto/kilometer/km_${sta.replace("+", "_")}.jpg`, data: bytes });
-      kmPhotos.push({ sta, uri });
+      const suffix = p.label ? `_${p.label}` : "";
+      files.push({ path: `${folder}/foto/kilometer/km_${sta.replace("+", "_")}${suffix}.jpg`, data: bytes });
+      kmPhotos.push({ sta, uri, label: p.label, km: (p.distanceM / 1000).toFixed(2) });
     } else {
       files.push({ path: `${folder}/foto/lubang/lubang_${p.bumpId ?? p.id}.jpg`, data: bytes });
       anomaliByDist.push({ distanceM: p.distanceM, bumpId: p.bumpId, uri });

@@ -131,6 +131,8 @@ export interface PhotoMeta {
   severity?: string;
   /** Waktu mundur yang dipakai memilih bingkai, detik. */
   leadTime?: number;
+  /** Untuk foto kilometer: "awal" atau "akhir" kilometer tersebut. */
+  label?: string;
   width: number;
   height: number;
   mime: string;
