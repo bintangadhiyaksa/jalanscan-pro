@@ -329,6 +329,11 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
                 <p className="muted" style={{ fontSize: "0.78rem", margin: "0 0 8px" }}>
                   IRI = model × K. Sekarang K = <b>{a.coefficient.toFixed(2)}</b> (IRI model mentah {a.iriRaw.toFixed(2)}). Punya IRI acuan untuk ruas ini (dari alat/aplikasi lain)? Masukkan — K disetel otomatis agar hasil cocok.
                 </p>
+                <p className="muted" style={{ fontSize: "0.73rem", margin: "0 0 8px", lineHeight: 1.5 }}>
+                  Ini pencocokan satu titik untuk seluruh sesi. Bila punya acuan beberapa kilometer, pakai
+                  panel <b>Kalibrasi skala ke data acuan</b> di layar proyek — hasilnya lebih dapat dipercaya
+                  dan mutunya (korelasi) ikut dinilai.
+                </p>
                 <div style={{ display: "flex", gap: 8 }}>
                   <input
                     className="input mono"

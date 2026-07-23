@@ -26,6 +26,7 @@ export function Home({ nav }: { nav: Nav }) {
 
   const [recovery, setRecovery] = useState<RecordingCheckpoint | null>(null);
   const [recovering, setRecovering] = useState(false);
+  const [recoverError, setRecoverError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!vault || !identity) return;
@@ -50,11 +51,16 @@ export function Home({ nav }: { nav: Nav }) {
   const recover = async () => {
     if (!vault || !identity || !recovery || !settings) return;
     setRecovering(true);
+    setRecoverError(null);
     try {
       const project = projects.find((p) => p.id === recovery.info.projectId);
       if (!project) {
-        await clearCheckpoint();
-        setRecovery(null);
+        // Titik simpan JANGAN dihapus diam-diam: itu membuang data survei tanpa
+        // sepengetahuan operator. Katakan sebabnya, biarkan mereka yang memutuskan.
+        setRecoverError(
+          "Proyek asal rekaman ini sudah dihapus, jadi hasilnya tak punya tempat bernaung. " +
+            "Buat lagi proyek ruas tersebut untuk memulihkannya, atau tekan Buang bila memang tak diperlukan.",
+        );
         return;
       }
       const { samples, bumps, info } = recovery;
@@ -93,6 +99,13 @@ export function Home({ nav }: { nav: Nav }) {
       await clearCheckpoint();
       setRecovery(null);
       nav.push({ name: "summary", projectId: project.id, sessionId });
+    } catch (err) {
+      // Titik simpan sengaja dibiarkan utuh: selama belum tersimpan sebagai sesi,
+      // dialah satu-satunya salinan data survei tersebut.
+      setRecoverError(
+        `Pemulihan gagal: ${err instanceof Error ? err.message : String(err)}. ` +
+          "Rekamannya masih tersimpan — kosongkan ruang penyimpanan lalu coba lagi.",
+      );
     } finally {
       setRecovering(false);
     }
@@ -144,6 +157,14 @@ export function Home({ nav }: { nav: Nav }) {
                 Foto dan video sesi itu tidak ikut terpulihkan — keduanya baru ditulis saat sesi
                 dihentikan secara normal.
               </div>
+              {recoverError && (
+                <div
+                  className="card card-pad"
+                  style={{ background: "var(--berat-bg)", borderColor: "var(--berat)", fontSize: "0.76rem", lineHeight: 1.5, marginBottom: 10 }}
+                >
+                  {recoverError}
+                </div>
+              )}
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <button className="btn btn-primary" style={{ minHeight: 40, flex: 1 }} onClick={recover} disabled={recovering}>
                   {recovering ? "Memulihkan…" : "Pulihkan jadi sesi"}
