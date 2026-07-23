@@ -127,8 +127,16 @@ function csv(rows: unknown[][]): string {
   return rows.map((r) => r.map(csvCell).join(";")).join("\r\n") + "\r\n";
 }
 
-export function sessionFolderName(meta: SessionMeta): string {
-  return `arah ${meta.arah} - lajur ${meta.lajur} - ${dateStamp(meta.startedAt)}`.toLowerCase();
+/**
+ * Nama folder/berkas satu sesi: nama ruas dulu, lalu arah, lajur, dan tanggal —
+ * seluruhnya huruf kecil. Nama ruas didahulukan supaya berkas dari banyak ruas
+ * tetap berkelompok rapi saat dikumpulkan dalam satu map.
+ */
+export function sessionFolderName(meta: SessionMeta, roadName?: string): string {
+  const ruas = roadName?.trim() ? `${roadName.trim()} - ` : "";
+  return `${ruas}arah ${meta.arah} - lajur ${meta.lajur} - ${dateStamp(meta.startedAt)}`
+    .toLowerCase()
+    .replace(/[\/:*?"<>|]/g, "-");
 }
 
 /** Ekstensi berkas video dari tipe MIME. */
@@ -777,7 +785,7 @@ export async function buildSessionZip(
   bundle: SessionBundle,
 ): Promise<Blob> {
   const zip = new ZipWriter();
-  const folder = sessionFolderName(bundle.meta);
+  const folder = sessionFolderName(bundle.meta, project.roadName);
   const staOffset = project.staOffsetM;
 
   // Foto: dekripsi, tulis ke sub-folder terpisah lubang/kilometer, dan siapkan

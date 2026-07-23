@@ -216,7 +216,7 @@ export function Summary({ nav, projectId, sessionId }: { nav: Nav; projectId: st
       });
       // Di lapangan laporan dikirim saat itu juga lewat aplikasi pesan; unduhan
       // tetap menjadi jalan cadangan bila peramban tak bisa membagikan berkas.
-      await shareOrDownload(zip, `${sessionFolderName(meta)}.zip`, `Laporan IRI ${project.roadName}`, {
+      await shareOrDownload(zip, `${sessionFolderName(meta, project.roadName)}.zip`, `Laporan IRI ${project.roadName}`, {
         nav: navigator,
         download: downloadBlob,
       });

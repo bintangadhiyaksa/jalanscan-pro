@@ -109,6 +109,11 @@ async function buildReport(roughness = 0.06) {
 }
 
 describe("perakitan ekspor sesi", () => {
+  it("folder di dalam ZIP dinamai ruas, arah, lajur, tanggal — huruf kecil semua", async () => {
+    const { text } = await buildReport();
+    expect(text).toContain("krian - gresik - arah a - lajur l1 - ");
+  });
+
   it("ZIP memuat seluruh berkas yang dijanjikan", async () => {
     const { text } = await buildReport();
     for (const f of [
