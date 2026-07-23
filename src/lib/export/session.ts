@@ -62,6 +62,33 @@ function perKmBins(
   });
 }
 
+/**
+ * Asal-usul koefisien K untuk laporan: daftar kilometer acuan yang dipakai
+ * mencocokkannya, beserta mutu kecocokan. Tanpa ini, K hanya angka tanpa jejak —
+ * pemeriksa laporan tak punya cara menilai apakah skalanya boleh dipercaya.
+ */
+function calibrationProvenance(project: Project, a: SessionAnalysis): string {
+  const refs = project.referenceIri ?? [];
+  if (refs.length === 0) {
+    return `<p class="note">Koefisien K belum dicocokkan ke data acuan (K = ${a.coefficient}). Nilai IRI di laporan ini
+      adalah keluaran model apa adanya: pola dan lokasi kekasaran sudah sahih, skala amplitudonya belum disetarakan
+      ke alat acuan.</p>`;
+  }
+  const rows = refs
+    .slice()
+    .sort((x, y) => x.km - y.km)
+    .map((r) => {
+      const model = r.iri / (a.coefficient || 1); // model mentah yang menghasilkan acuan ini
+      return `<tr><td class="n">KM ${r.km}–${r.km + 1}</td><td class="n">${r.iri.toFixed(2)}</td><td class="n">${model.toFixed(2)}</td></tr>`;
+    })
+    .join("");
+  return `<p style="margin:.6rem 0 .3rem">K dicocokkan dengan kuadrat terkecil melalui titik asal atas
+    <b>${refs.length} kilometer acuan</b> — dipaksa lewat titik asal agar jalan yang benar-benar rata tetap
+    menghasilkan IRI nol:</p>
+    <div class="fml">K = Σ(IRI<sub>model</sub> · IRI<sub>acuan</sub>) / Σ(IRI<sub>model</sub>²) = ${a.coefficient}</div>
+    <table style="margin-top:.5rem"><thead><tr><th>Kilometer acuan</th><th class="n">IRI acuan m/km</th><th class="n">Setara model m/km</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
 const COND_ORDER: ConditionClass[] = ["baik", "sedang", "rusak_ringan", "rusak_berat"];
 const COND_STYLE: Record<ConditionClass, CellStyle> = {
   baik: "baik",
@@ -539,20 +566,29 @@ function reportHtml(
     ? `<a href="${osmLink(mid.lat, mid.lon, 15)}"><img class="mapimg" src="${staticMapUrl(mid.lat, mid.lon, { zoom: 14, w: 420, h: 260 })}" alt="peta ruas" onerror="this.style.display='none'"/></a>`
     : "";
 
-  // Laporan per kilometer.
+  // Laporan per kilometer. Bila ada nilai acuan pada kilometer yang sama,
+  // sandingkan langsung + selisihnya — itu bukti mutu yang dicari pemeriksa.
   const kmBins = perKmBins(a, project.thresholds, off);
+  const refByKm = new Map((project.referenceIri ?? []).map((r) => [r.km, r.iri]));
+  const hasRef = kmBins.some((k) => refByKm.has(k.km));
   const perKmRows = kmBins
-    .map(
-      (k) =>
-        `<tr><td class="n">KM ${k.km}–${k.km + 1}</td><td class="n" style="color:${CONDITION_HEX[k.condition]};font-weight:600">${k.iri.toFixed(2)}</td><td>${CONDITION_LABEL[k.condition]} · ${iriGrade5(k.iri).en}</td><td class="n">${(k.lengthM / 1000).toFixed(2)}</td><td>${k.lengthM >= 950 ? "penuh" : "sebagian"}</td></tr>`,
-    )
+    .map((k) => {
+      const ref = refByKm.get(k.km);
+      const refCells = !hasRef
+        ? ""
+        : ref == null
+          ? `<td class="n">–</td><td class="n">–</td>`
+          : `<td class="n">${ref.toFixed(2)}</td><td class="n">${k.iri - ref >= 0 ? "+" : ""}${(((k.iri - ref) / ref) * 100).toFixed(0)}%</td>`;
+      return `<tr><td class="n">KM ${k.km}–${k.km + 1}</td><td class="n" style="color:${CONDITION_HEX[k.condition]};font-weight:600">${k.iri.toFixed(2)}</td>${refCells}<td>${CONDITION_LABEL[k.condition]} · ${iriGrade5(k.iri).en}</td><td class="n">${(k.lengthM / 1000).toFixed(2)}</td><td>${k.lengthM >= 950 ? "penuh" : "sebagian"}</td></tr>`;
+    })
     .join("");
+  const refHead = hasRef ? `<th class="n">IRI acuan</th><th class="n">Selisih</th>` : "";
   const perKmSection = kmBins.length
     ? `<h2>Laporan per kilometer</h2>
       <p class="note">Nomor kilometer mengikuti STA awal ruas (${formatStationing(off)}), sehingga sebaris dengan
       lembar IRI pengelola jalan. Baris bertanda <b>sebagian</b> belum terekam satu kilometer penuh — jangan
-      dibandingkan langsung dengan nilai acuan per kilometer.</p>
-      <table><thead><tr><th>Segmen</th><th class="n">IRI m/km</th><th>Kondisi (lokal · int'l)</th><th class="n">Panjang km</th><th>Cakupan</th></tr></thead><tbody>${perKmRows}</tbody></table>`
+      dibandingkan langsung dengan nilai acuan per kilometer.${hasRef ? " Kolom acuan berisi nilai alat pembanding yang dipakai mencocokkan koefisien K." : ""}</p>
+      <table><thead><tr><th>Segmen</th><th class="n">IRI m/km</th>${refHead}<th>Kondisi (lokal · int'l)</th><th class="n">Panjang km</th><th>Cakupan</th></tr></thead><tbody>${perKmRows}</tbody></table>`
     : "";
 
   const distRows = COND_ORDER.map(
@@ -764,6 +800,7 @@ ${kmGallery}
   <div class="fml">a<sub>ref</sub> = a<sub>puncak</sub> · (v<sub>ref</sub> / v)<sup>β</sup> ,&nbsp; v<sub>ref</sub> = 60 km/j</div>
   <p style="margin:.6rem 0 .3rem">Kalibrasi ke alat/standar acuan memakai koefisien K (proyek ini: <b>K = ${a.coefficient}</b>):</p>
   <div class="fml">IRI<sub>lapor</sub> = IRI<sub>model</sub> × K&nbsp;&nbsp;→&nbsp;&nbsp;${a.iriRaw.toFixed(2)} × ${a.coefficient} = ${a.iri.toFixed(2)} m/km</div>
+  ${calibrationProvenance(project, a)}
   <p style="margin:.6rem 0 .3rem">Metrik kekasaran tambahan (dari profil, mm): Ʃ|Δ| = Σ|y<sub>i</sub>−y<sub>i−1</sub>|; cm/m = Ʃ|Δ|(cm)/L; m/km = Ʃ|Δ|(m)/L(km).</p>
   <p class="muted" style="margin:.6rem 0 0;font-size:.78rem">Kelas internasional: &lt;2 Sangat Baik · &lt;3,5 Baik · &lt;5 Sedang · &lt;7,5 Buruk · ≥7,5 Sangat Buruk. Catatan: IRI absolut sebaiknya dikalibrasi K sekali terhadap acuan; bentuk profil &amp; lokasi sudah presisi, skala amplitudo bergantung suspensi kendaraan.</p>
 </div>

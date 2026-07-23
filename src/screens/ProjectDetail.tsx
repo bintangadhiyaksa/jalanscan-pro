@@ -2,8 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useApp } from "@/state/AppContext";
-import { getProject, listSessions, deleteSession, deleteProject } from "@/lib/store/db";
+import { getProject, listSessions, deleteSession, deleteProject, saveProject } from "@/lib/store/db";
 import type { Project, SessionMeta } from "@/lib/store/types";
+import { fitCoefficient, judgeFit, type CalPoint, type CalVerdict } from "@/lib/core/calibration";
 import { formatStationing } from "@/lib/core/geo";
 import { classifyIri, iriGrade5, type ConditionClass } from "@/lib/core/iri";
 import { trendLineSvg, DARK_THEME } from "@/lib/report/charts";
@@ -91,6 +92,10 @@ interface KmRow {
   /** IRI (sudah × K) per kolom lajur; kosong bila lajur itu belum disurvei. */
   cells: Map<string, { iri: number; partial: boolean }>;
   avg: number;
+  /** Rata antar-lajur SEBELUM dikali K — masukan pencocokan koefisien. */
+  avgRaw: number;
+  /** Benar bila setiap lajur pada kilometer ini terekam penuh. */
+  full: boolean;
 }
 
 /**
@@ -122,15 +127,19 @@ function kmMatrix(sessions: SessionMeta[], coefficient: number): { cols: LaneCol
     .sort((a, b) => a[0] - b[0])
     .map(([km, row]) => {
       const cells = new Map<string, { iri: number; partial: boolean }>();
-      let sum = 0;
+      let sumRaw = 0;
       let n = 0;
+      let full = true;
       for (const [key, c] of row) {
-        const iri = (c.len > 0 ? c.iriLen / c.len : 0) * coefficient;
-        cells.set(key, { iri, partial: c.len < 950 });
-        sum += iri;
+        const raw = c.len > 0 ? c.iriLen / c.len : 0;
+        const partial = c.len < 950;
+        cells.set(key, { iri: raw * coefficient, partial });
+        if (partial) full = false;
+        sumRaw += raw;
         n++;
       }
-      return { km, cells, avg: n > 0 ? sum / n : 0 };
+      const avgRaw = n > 0 ? sumRaw / n : 0;
+      return { km, cells, avg: avgRaw * coefficient, avgRaw, full };
     });
   return { cols, rows };
 }
@@ -152,6 +161,48 @@ export function ProjectDetail({ nav, projectId }: { nav: Nav; projectId: string 
     () => kmMatrix(sessions, project?.iriCoefficient ?? 1),
     [sessions, project],
   );
+  // Kalibrasi: nilai acuan per KM. Yang tersimpan di proyek jadi nilai dasar,
+  // ketikan operator menimpanya — diturunkan, bukan disalin lewat effect.
+  const [refEdits, setRefEdits] = useState<Record<number, string>>({});
+  const [calMsg, setCalMsg] = useState<string | null>(null);
+  const storedRefs = useMemo(() => {
+    const m: Record<number, string> = {};
+    for (const r of project?.referenceIri ?? []) m[r.km] = String(r.iri);
+    return m;
+  }, [project]);
+  const refValue = (km: number) => refEdits[km] ?? storedRefs[km] ?? "";
+
+  const fit = useMemo(() => {
+    const pts: CalPoint[] = [];
+    for (const row of matrix.rows) {
+      const raw = parseFloat((refEdits[row.km] ?? storedRefs[row.km] ?? "").replace(",", "."));
+      if (Number.isFinite(raw) && raw > 0 && row.avgRaw > 0) {
+        pts.push({ km: row.km, model: row.avgRaw, ref: raw });
+      }
+    }
+    return fitCoefficient(pts);
+  }, [matrix, refEdits, storedRefs]);
+
+  const applyFit = async () => {
+    if (!vault || !project || !fit) return;
+    const referenceIri = fit.residuals.map((r) => ({ km: r.km, iri: r.ref }));
+    const updated = { ...project, iriCoefficient: fit.k, referenceIri, updatedAt: Date.now() };
+    await saveProject(vault, updated);
+    setProject(updated);
+    setCalMsg(
+      `K disetel ${fit.k.toFixed(3)} dari ${fit.n} kilometer acuan. ` +
+        `Berlaku untuk seluruh sesi proyek ini — buka ringkasan sesi untuk melihat angka barunya.`,
+    );
+  };
+
+  const clearRefs = async () => {
+    if (!vault || !project) return;
+    const updated = { ...project, iriCoefficient: 1, referenceIri: [], updatedAt: Date.now() };
+    await saveProject(vault, updated);
+    setProject(updated);
+    setRefEdits({});
+    setCalMsg("Acuan dihapus dan K dikembalikan ke 1,000 (tanpa kalibrasi).");
+  };
   const overall = useMemo(() => {
     let iriW = 0, len = 0, spd = 0;
     for (const s of sessions) {
@@ -292,6 +343,86 @@ export function ProjectDetail({ nav, projectId }: { nav: Nav; projectId: string 
             </div>
           )}
 
+          {/* Kalibrasi K dari beberapa kilometer acuan sekaligus. */}
+          {matrix.rows.length > 0 && project && (
+            <div className="card card-pad">
+              <div className="label">Kalibrasi skala ke data acuan</div>
+              <div className="muted" style={{ fontSize: "0.72rem", margin: "3px 0 10px", lineHeight: 1.5 }}>
+                Isi IRI acuan (dari alat/lembar resmi) pada kilometer yang kamu punya datanya.
+                Koefisien K dicocokkan dari seluruh titik sekaligus — makin banyak kilometer,
+                makin dapat dipercaya. Kilometer yang belum terekam penuh sebaiknya dikosongkan.
+              </div>
+
+              <div className="stack" style={{ gap: "0.4rem" }}>
+                {matrix.rows.map((row) => {
+                  const res = fit?.residuals.find((x) => x.km === row.km);
+                  return (
+                    <div key={row.km} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <span className="mono" style={{ width: 66, fontSize: "0.76rem", flexShrink: 0 }}>
+                        KM {row.km}
+                        {!row.full && <span className="muted">*</span>}
+                      </span>
+                      <span className="mono muted" style={{ width: 58, fontSize: "0.74rem", textAlign: "right", flexShrink: 0 }}>
+                        {row.avgRaw.toFixed(2)}
+                      </span>
+                      <span className="muted" style={{ fontSize: "0.72rem", flexShrink: 0 }}>→</span>
+                      <input
+                        className="input mono"
+                        inputMode="decimal"
+                        placeholder="acuan"
+                        value={refValue(row.km)}
+                        onChange={(e) => setRefEdits((r) => ({ ...r, [row.km]: e.target.value }))}
+                        style={{ width: 82, minHeight: 36, padding: "0.25rem 0.5rem", fontSize: "0.8rem", flexShrink: 0 }}
+                      />
+                      {res && (
+                        <span
+                          className="mono"
+                          style={{
+                            fontSize: "0.7rem",
+                            color: Math.abs(res.errorPct) <= 15 ? "var(--baik)" : "var(--berat)",
+                          }}
+                        >
+                          {res.fitted.toFixed(2)} ({res.errorPct >= 0 ? "+" : ""}
+                          {res.errorPct.toFixed(0)}%)
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {fit ? (
+                <>
+                  <div
+                    className="mono"
+                    style={{ display: "flex", gap: 14, flexWrap: "wrap", fontSize: "0.78rem", margin: "12px 0 6px" }}
+                  >
+                    <span>K <b>{fit.k.toFixed(3)}</b></span>
+                    <span>r <b>{fit.r.toFixed(2)}</b></span>
+                    <span>galat rata <b>{fit.mape.toFixed(1)}%</b></span>
+                    <span className="muted">{fit.n} titik</span>
+                  </div>
+                  <FitVerdict fit={fit} />
+                  <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+                    <button className="btn btn-primary" style={{ minHeight: 40, flex: 1 }} onClick={applyFit}>
+                      Simpan acuan &amp; terapkan K
+                    </button>
+                    <button className="btn btn-ghost" style={{ minHeight: 40 }} onClick={clearRefs}>
+                      Reset
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="muted" style={{ fontSize: "0.74rem", marginTop: 10 }}>
+                  Kolom kiri = hasil aplikasi sebelum dikali K. Isi minimal satu nilai acuan untuk mencocokkan.
+                </div>
+              )}
+              {calMsg && (
+                <div className="muted" style={{ fontSize: "0.74rem", marginTop: 8, lineHeight: 1.5 }}>{calMsg}</div>
+              )}
+            </div>
+          )}
+
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <Eyebrow>Rekap {showAll ? "semua sesi" : "per periode"}</Eyebrow>
             <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
@@ -363,6 +494,27 @@ export function ProjectDetail({ nav, projectId }: { nav: Nav; projectId: string 
           <div style={{ height: "1.5rem" }} />
         </div>
       </div>
+    </div>
+  );
+}
+
+const VERDICT_TONE: Record<CalVerdict, { bg: string; border: string }> = {
+  kurang_data: { bg: "var(--panel-2)", border: "var(--line)" },
+  buruk: { bg: "var(--berat-bg)", border: "var(--berat)" },
+  cukup: { bg: "var(--sedang-bg)", border: "var(--sedang)" },
+  baik: { bg: "var(--baik-bg)", border: "var(--baik)" },
+};
+
+/** Penilaian mutu kecocokan — sengaja apa adanya, termasuk saat hasilnya jelek. */
+function FitVerdict({ fit }: { fit: NonNullable<ReturnType<typeof fitCoefficient>> }) {
+  const j = judgeFit(fit);
+  const tone = VERDICT_TONE[j.verdict];
+  return (
+    <div
+      className="card card-pad"
+      style={{ background: tone.bg, borderColor: tone.border, fontSize: "0.78rem", lineHeight: 1.55, padding: "0.6rem 0.75rem" }}
+    >
+      {j.message}
     </div>
   );
 }

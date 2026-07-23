@@ -28,6 +28,14 @@ export interface Identity {
 export type Arah = "A" | "B";
 export type Lajur = string;
 
+/** Nilai IRI acuan satu kilometer dari alat/lembar resmi pengelola ruas. */
+export interface KmReference {
+  /** Nomor kilometer absolut, sama dengan penomoran KmIri. */
+  km: number;
+  /** IRI acuan, m/km. */
+  iri: number;
+}
+
 /** Wadah satu ruas yang disurvei; menampung banyak sesi rekam per kombinasi jalur/lajur. */
 export interface Project {
   id: string;
@@ -53,6 +61,12 @@ export interface Project {
    * konversi RCI→IRI). Ikut tersimpan agar hasil dapat diaudit dan dihitung ulang.
    */
   iriCoefficient: number;
+  /**
+   * Nilai IRI acuan per kilometer (bila ada) yang dipakai mencocokkan K.
+   * Disimpan agar kalibrasi dapat diperiksa ulang dan diaudit, bukan sekadar
+   * meninggalkan satu angka K tanpa jejak asal-usul.
+   */
+  referenceIri?: KmReference[];
   notes?: string;
 }
 
