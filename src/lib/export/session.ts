@@ -555,13 +555,25 @@ function reportHtml(
     })
     .join("");
 
-  const kmGallery = kmPhotos.length
-    ? `<h2>Foto per kilometer (${kmPhotos.length}) — awal &amp; akhir tiap KM</h2><div class="kmgrid">${kmPhotos
-        .map(
-          (p) =>
-            `<figure><img src="${p.uri}" alt="km ${p.sta}"/><figcaption>${p.label ? `<b>${p.label.toUpperCase()}</b> ` : ""}KM ${p.km} · STA ${p.sta}</figcaption></figure>`,
-        )
-        .join("")}</div>`
+  // Kelompokkan foto kilometer jadi pasangan AWAL–AKHIR per kilometer.
+  const kmGroups = new Map<string, { awal?: typeof kmPhotos[number]; akhir?: typeof kmPhotos[number] }>();
+  for (const p of kmPhotos) {
+    const key = String(Math.floor(Number(p.km)));
+    const g = kmGroups.get(key) ?? {};
+    if (p.label === "akhir") g.akhir = p;
+    else g.awal = p;
+    kmGroups.set(key, g);
+  }
+  const cellOf = (p: typeof kmPhotos[number] | undefined, tag: string) =>
+    p
+      ? `<figure><img src="${p.uri}" alt="${tag} km ${p.km}"/><figcaption>${tag.toUpperCase()} · KM ${p.km} · STA ${p.sta}</figcaption></figure>`
+      : `<figure><div class="cphoto noimg">${tag} tidak terekam</div></figure>`;
+  const kmGallery = kmGroups.size
+    ? `<h2>Foto per kilometer — awal &amp; akhir tiap KM (${kmPhotos.length} foto)</h2>
+       ${[...kmGroups.entries()]
+         .sort((x, y) => Number(x[0]) - Number(y[0]))
+         .map(([km, g]) => `<div class="kmpair"><h4>Kilometer ${km}</h4>${cellOf(g.awal, "awal")}${cellOf(g.akhir, "akhir")}</div>`)
+         .join("")}`
     : "";
 
   return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -604,6 +616,27 @@ table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{border:1px soli
 .foot{margin-top:2rem;padding-top:1rem;border-top:1px solid var(--line);color:var(--muted);font-size:.78rem}
 @media print{.wrap{max-width:none}.concern{break-inside:avoid}}
 @media (max-width:640px){.two,.cbody,.cbody3{grid-template-columns:1fr}}
+
+/* ---- poles keterbacaan & hasil cetak PDF ---- */
+body{font-size:14.5px;counter-reset:sec}
+.wrap{max-width:62rem}
+h2{margin:2.1rem 0 .8rem;font-size:1.1rem;display:flex;align-items:center;gap:.55rem;border-bottom:2px solid var(--line);padding-bottom:.35rem}
+h2::before{content:counter(sec);counter-increment:sec;background:var(--ink);color:#fff;font:700 .7rem/1 monospace;min-width:1.45rem;height:1.45rem;display:inline-grid;place-items:center;border-radius:5px;flex:none}
+table{margin-top:.2rem}
+table tbody tr:nth-child(odd){background:#fafbfc}
+th,td{padding:6px 10px}
+thead th{position:relative;font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.kpi>div{display:flex;flex-direction:column;justify-content:center;min-height:4.6rem}
+.kmpair{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;border:1px solid var(--line);border-radius:8px;padding:.6rem;margin:.6rem 0;break-inside:avoid}
+.kmpair h4{grid-column:1/-1;margin:0 0 .2rem;font-size:.8rem;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.kmpair figure{margin:0}.kmpair img{width:100%;border-radius:6px;display:block}
+.kmpair figcaption{font:600 .68rem/1.4 monospace;color:var(--muted);margin-top:.25rem}
+@media print{
+  @page{margin:14mm}
+  .card,.concern,figure,table,.kmpair,.cbody3{break-inside:avoid}
+  h2{break-after:avoid}
+  a{color:inherit;text-decoration:none}
+}
 </style></head><body><div class="wrap">
 <span class="plate">JalanScan Pro</span>
 <h1>Laporan IRI — ${esc(project.roadName)}</h1>
