@@ -222,6 +222,15 @@ export class Recorder {
     await this.source.start();
   }
 
+  /**
+   * Salinan data terkumpul TANPA menghentikan perekaman — untuk titik simpan
+   * berkala. Larik disalin dangkal supaya penulisan asinkron tidak membaca larik
+   * yang masih bertambah isinya saat itu juga.
+   */
+  snapshot(): { samples: Sample[]; track: TrackPoint[] } {
+    return { samples: [...this.samples], track: [...this.track.points] };
+  }
+
   /** Menghentikan sensor dan mengembalikan sampel laju penuh yang terkumpul. */
   stop(): { samples: Sample[]; track: TrackPoint[]; governor: SpeedGovernor } {
     this.running = false;

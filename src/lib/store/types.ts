@@ -167,6 +167,12 @@ export interface AppSettings {
   speedPolicy: SpeedPolicy;
   /** Simpan berkas video mentah selain data terekap? */
   saveVideo: boolean;
+  /**
+   * Batas keras besar video satu sesi, MB. Video ditahan di memori sampai sesi
+   * berhenti; tanpa batas, survei panjang bisa menjatuhkan tab dan menghanguskan
+   * data IRI. Saat batas tercapai video berhenti, pengukuran jalan terus.
+   */
+  videoMaxMb: number;
   /** Ambil foto rutin tiap sekian meter. */
   photoIntervalM: number;
   /** Ambil foto otomatis saat anomali (lubang) terdeteksi. */

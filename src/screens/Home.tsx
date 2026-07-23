@@ -2,10 +2,19 @@
 
 import { useEffect, useState } from "react";
 import { useApp } from "@/state/AppContext";
-import { listProjects, listSessions } from "@/lib/store/db";
+import {
+  listProjects,
+  listSessions,
+  loadCheckpoint,
+  clearCheckpoint,
+  saveSession,
+  type RecordingCheckpoint,
+} from "@/lib/store/db";
 import type { Project, SessionMeta } from "@/lib/store/types";
 import { formatStationing } from "@/lib/core/geo";
 import { classifyIri } from "@/lib/core/iri";
+import { analyzeSession, estimateSampleHz, perKmIri } from "@/lib/recording/analysis";
+import { newId } from "@/lib/defaults";
 import { ConditionChip, Eyebrow, EmptyState } from "@/components/ui";
 import type { Nav } from "./nav";
 
@@ -14,6 +23,9 @@ export function Home({ nav }: { nav: Nav }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [counts, setCounts] = useState<Record<string, { n: number; last?: SessionMeta }>>({});
   const [loading, setLoading] = useState(true);
+
+  const [recovery, setRecovery] = useState<RecordingCheckpoint | null>(null);
+  const [recovering, setRecovering] = useState(false);
 
   useEffect(() => {
     if (!vault || !identity) return;
@@ -26,9 +38,71 @@ export function Home({ nav }: { nav: Nav }) {
         c[p.id] = { n: ss.length, last: ss[0] };
       }
       setCounts(c);
+      // Rekaman yang tak sempat disimpan (tab tertutup / peramban dimuat ulang).
+      const cp = await loadCheckpoint(vault);
+      setRecovery(cp && cp.samples.length > 60 ? cp : null);
+      if (cp && cp.samples.length <= 60) await clearCheckpoint(); // terlalu pendek, tak berguna
       setLoading(false);
     })();
   }, [vault, identity]);
+
+  /** Ubah titik simpan menjadi sesi tersimpan biasa, lalu buka ringkasannya. */
+  const recover = async () => {
+    if (!vault || !identity || !recovery || !settings) return;
+    setRecovering(true);
+    try {
+      const project = projects.find((p) => p.id === recovery.info.projectId);
+      if (!project) {
+        await clearCheckpoint();
+        setRecovery(null);
+        return;
+      }
+      const { samples, bumps, info } = recovery;
+      const analysis = analyzeSession(samples, project.thresholds, {
+        coefficient: project.iriCoefficient ?? 1,
+        sectionLengthM: settings.sectionLengthM,
+        fineLengthM: settings.segmentLengthM,
+        concernCount: settings.concernCount,
+      });
+      const sessionId = newId("ses");
+      const meta: SessionMeta = {
+        id: sessionId,
+        projectId: project.id,
+        operatorKey: identity.key,
+        arah: info.arah,
+        lajur: info.lajur,
+        startedAt: samples[0]?.t ?? info.startedAt,
+        endedAt: samples[samples.length - 1]?.t ?? info.savedAt,
+        lengthM: analysis.lengthM,
+        iri: analysis.iri,
+        meanSpeedKmh: analysis.meanSpeedKmh,
+        bumpCount: bumps.length,
+        photoCount: 0,
+        invalidPercent: 100 - analysis.validPercent,
+        needsRepeat: analysis.validPercent < 80,
+        fixQuality: "pulihan",
+        device: {
+          userAgent: navigator.userAgent,
+          platform: navigator.platform,
+          sampleHz: estimateSampleHz(samples),
+          screen: { w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio },
+        },
+        perKm: perKmIri(analysis, project.staOffsetM),
+      };
+      await saveSession(vault, meta, samples, bumps);
+      await clearCheckpoint();
+      setRecovery(null);
+      nav.push({ name: "summary", projectId: project.id, sessionId });
+    } finally {
+      setRecovering(false);
+    }
+  };
+
+  const discardRecovery = async () => {
+    if (!confirm("Buang rekaman yang terputus ini? Tak bisa dikembalikan.")) return;
+    await clearCheckpoint();
+    setRecovery(null);
+  };
 
   return (
     <div className="screen">
@@ -52,6 +126,34 @@ export function Home({ nav }: { nav: Nav }) {
             <Eyebrow>Selamat datang</Eyebrow>
             <h1 style={{ fontSize: "1.5rem", margin: "0.2rem 0 0" }}>{identity?.name}</h1>
           </div>
+
+          {/* Rekaman terputus: tawarkan pemulihan sebelum hal lain. */}
+          {recovery && (
+            <div
+              className="card card-pad"
+              style={{ marginBottom: "1rem", background: "var(--sedang-bg)", borderColor: "var(--sedang)" }}
+            >
+              <div style={{ fontWeight: 600, fontSize: "0.95rem" }}>Rekaman terputus ditemukan</div>
+              <div className="muted mono" style={{ fontSize: "0.75rem", margin: "5px 0 8px", display: "flex", gap: 12, flexWrap: "wrap" }}>
+                <span>{(recovery.info.distanceM / 1000).toFixed(2)} km</span>
+                <span>lajur {recovery.info.lajur}</span>
+                <span>{new Date(recovery.info.savedAt).toLocaleString("id-ID")}</span>
+              </div>
+              <div className="muted" style={{ fontSize: "0.76rem", lineHeight: 1.5, marginBottom: 10 }}>
+                Data pengukuran sampai titik simpan terakhir masih utuh dan bisa dijadikan sesi.
+                Foto dan video sesi itu tidak ikut terpulihkan — keduanya baru ditulis saat sesi
+                dihentikan secara normal.
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button className="btn btn-primary" style={{ minHeight: 40, flex: 1 }} onClick={recover} disabled={recovering}>
+                  {recovering ? "Memulihkan…" : "Pulihkan jadi sesi"}
+                </button>
+                <button className="btn btn-ghost btn-danger" style={{ minHeight: 40 }} onClick={discardRecovery} disabled={recovering}>
+                  Buang
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Status kesiapan */}
           <div className="card card-pad" style={{ marginBottom: "1rem", display: "flex", gap: "0.9rem", alignItems: "center" }}>

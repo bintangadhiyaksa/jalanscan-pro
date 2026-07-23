@@ -171,4 +171,45 @@ describe("perekam end-to-end (dipompa)", () => {
     const a = analyzeSession(samples, DEFAULT_THRESHOLDS);
     expect(a.validPercent).toBeLessThan(20);
   });
+
+  it("snapshot() memberi salinan lepas di tengah rekaman (dasar titik simpan)", async () => {
+    const source = new PumpSource();
+    const recorder = new Recorder(
+      source,
+      {
+        calibration: identityCal,
+        speedPolicy: { ...DEFAULT_SPEED_POLICY, mode: "dari_nol" },
+        bumpThresholds: DEFAULT_BUMP_THRESHOLDS,
+        photoIntervalM: 0,
+        sampleHz: 60,
+      },
+      {},
+      null,
+    );
+    await recorder.start();
+
+    const { motions, fixes } = drive({ seconds: 20, hz: 60, speedKmh: 60, bumpsAt: [4, 11] });
+    const half = Math.floor(motions.length / 2);
+    let fi = 0;
+    const pump = (from: number, to: number) => {
+      for (let i = from; i < to; i++) {
+        while (fi < fixes.length && fixes[fi].t <= motions[i].t) source.emitFix(fixes[fi++]);
+        source.emitMotion(motions[i]);
+      }
+    };
+
+    pump(0, half);
+    const mid = recorder.snapshot();
+    expect(mid.samples.length).toBe(half);
+    // Data separuh jalan sudah cukup untuk dianalisis — inilah yang menyelamatkan
+    // survei bila tab tertutup sebelum sesi sempat dihentikan.
+    const midAnalysis = analyzeSession(mid.samples, DEFAULT_THRESHOLDS);
+    expect(midAnalysis.lengthM).toBeGreaterThan(50);
+
+    // Perekaman TIDAK berhenti oleh snapshot, dan salinan tak ikut bertambah.
+    pump(half, motions.length);
+    expect(mid.samples.length).toBe(half);
+    const { samples } = recorder.stop();
+    expect(samples.length).toBe(motions.length);
+  });
 });

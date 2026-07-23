@@ -2,7 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useApp } from "@/state/AppContext";
-import { getProject, saveSession, savePhoto, saveSessionVideo } from "@/lib/store/db";
+import {
+  getProject,
+  saveSession,
+  savePhoto,
+  saveSessionVideo,
+  saveCheckpoint,
+  clearCheckpoint,
+} from "@/lib/store/db";
 import { newId } from "@/lib/defaults";
 import {
   DeviceSensorSource,
@@ -58,6 +65,8 @@ export function Recording({
   const [flash, setFlash] = useState<BumpEvent | null>(null);
   const [battery, setBattery] = useState<number | null>(null);
   const [sensorError, setSensorError] = useState<string | null>(null);
+  const [videoNote, setVideoNote] = useState<string | null>(null);
+  const [videoMb, setVideoMb] = useState<number | null>(null);
 
   const sourceRef = useRef<SensorSource | null>(null);
   const cameraRef = useRef<CameraController | null>(null);
@@ -105,6 +114,49 @@ export function Recording({
       /* wake lock tak tersedia — tak fatal */
     }
   }, []);
+
+  /**
+   * Titik simpan berkala selama merekam. Tanpa ini, tab yang tertutup atau
+   * ponsel yang kehabisan memori di tengah survei 20 km menghanguskan semuanya.
+   * Ditulis tiap 30 detik dan dilewati bila penulisan sebelumnya belum selesai —
+   * penyandian ribuan sampel jangan sampai menumpuk di belakang layar.
+   */
+  useEffect(() => {
+    if (phase !== "recording" || !vault || !identity) return;
+    let busy = false;
+    const id = setInterval(async () => {
+      const rec = recorderRef.current;
+      if (!rec || busy) return;
+      busy = true;
+      try {
+        const snapshot = rec.snapshot();
+        if (snapshot.samples.length > 0) {
+          await saveCheckpoint(vault, {
+            info: {
+              sessionId: `pulih_${Math.round(snapshot.samples[0].t)}`,
+              projectId,
+              operatorKey: identity.key,
+              arah,
+              lajur,
+              startedAt: snapshot.samples[0].t,
+              savedAt: Date.now(),
+              distanceM: snapshot.samples[snapshot.samples.length - 1].distanceM,
+              sampleCount: snapshot.samples.length,
+            },
+            samples: snapshot.samples,
+            bumps: [...bumpsRef.current],
+          });
+        }
+        const vs = cameraRef.current?.videoStatus?.();
+        setVideoMb(vs && vs.bytes > 0 ? vs.bytes / 1048576 : null);
+      } catch {
+        /* titik simpan gagal (mis. kuota) — rekaman tetap berjalan */
+      } finally {
+        busy = false;
+      }
+    }, 30_000);
+    return () => clearInterval(id);
+  }, [phase, vault, identity, projectId, arah, lajur]);
 
   // Wake lock lepas saat tab tersembunyi; ambil lagi saat kembali terlihat.
   useEffect(() => {
@@ -157,7 +209,17 @@ export function Recording({
     let camera: CameraController | null = null;
     try {
       camera = real
-        ? await startCamera(bufferSeconds, { recordVideo: settings.saveVideo })
+        ? await startCamera(bufferSeconds, {
+            recordVideo: settings.saveVideo,
+            videoMaxBytes: Math.max(50, settings.videoMaxMb ?? 300) * 1024 * 1024,
+            onVideoLimit: (bytes) => {
+              setVideoNote(
+                `Video dihentikan di ${(bytes / 1048576).toFixed(0)} MB (batas setelan). ` +
+                  `Pengukuran IRI dan foto tetap berjalan.`,
+              );
+              notify("Video mencapai batas ukuran", "Perekaman IRI tetap berjalan.");
+            },
+          })
         : startSimulatedCamera(bufferSeconds, () => ({
             distanceM: teleRef.current?.distanceM ?? 0,
             speedKmh: teleRef.current?.speedKmh ?? 0,
@@ -247,7 +309,7 @@ export function Recording({
     if (noDataTimer.current) clearTimeout(noDataTimer.current);
     wakeLockRef.current?.release().catch(() => {});
     wakeLockRef.current = null;
-    const { samples, track } = recorderRef.current.stop();
+    const { samples } = recorderRef.current.stop();
     sourceRef.current?.stop();
 
     // Ambil video mentah (bila direkam) SEBELUM menutup kamera.
@@ -349,6 +411,8 @@ export function Recording({
       await savePhoto(vault, pm, stamped.jpeg);
     }
 
+    // Sesi tersimpan utuh — titik simpan darurat tak lagi diperlukan.
+    await clearCheckpoint();
     nav.replace({ name: "summary", projectId, sessionId });
   };
 
@@ -472,10 +536,23 @@ export function Recording({
         <div style={{ flex: 1 }} />
         <SensorPill label="GPS" ok={t?.fix?.quality === "baik" || t?.fix?.quality === "cukup"} text={t?.fix?.quality ?? "…"} />
         {t?.simulated && <span className="chip netral">SIM</span>}
+        {videoMb != null && (
+          <span className="chip netral mono" title="Ukuran video sejauh ini">{videoMb.toFixed(0)} MB</span>
+        )}
         {battery != null && (
           <span className="chip netral" title="Baterai">{Math.round(battery * 100)}%</span>
         )}
       </div>
+
+      {videoNote && (
+        <div
+          className="card card-pad"
+          style={{ margin: "0 0.9rem", background: "var(--sedang-bg)", borderColor: "var(--sedang)", fontSize: "0.76rem", lineHeight: 1.5 }}
+          onClick={() => setVideoNote(null)}
+        >
+          {videoNote}
+        </div>
+      )}
 
       <div style={{ flex: 1 }} />
 

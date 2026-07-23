@@ -16,6 +16,7 @@ export function defaultSettings(operatorKey: string): AppSettings {
     bumpThresholds: { ...DEFAULT_BUMP_THRESHOLDS },
     speedPolicy: { ...DEFAULT_SPEED_POLICY },
     saveVideo: false,
+    videoMaxMb: 300,
     photoIntervalM: 1000,
     photoOnAnomaly: true,
     photoMinSeverity: "berat",

@@ -25,6 +25,23 @@ async function canvasToJpeg(canvas: HTMLCanvasElement): Promise<Uint8Array> {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
+/**
+ * Laju bit video dibatasi tegas. MediaRecorder menahan seluruh potongan di MEMORI
+ * sampai perekaman berhenti; pada laju baku peramban (kerap ~5–8 Mbps untuk 1080p)
+ * survei setengah jam sudah melewati satu gigabita dan menjatuhkan tab ponsel —
+ * yang berarti data IRI ikut hilang. 2,5 Mbps masih cukup untuk bukti visual jalan.
+ */
+const VIDEO_BITRATE = 2_500_000;
+
+export interface VideoStatus {
+  /** Perkiraan besar berkas video sejauh ini, bita. */
+  bytes: number;
+  /** Perekaman video masih berjalan? */
+  active: boolean;
+  /** Dihentikan lebih awal karena mencapai batas ukuran? */
+  truncated: boolean;
+}
+
 export interface CameraController {
   buffer: RollingFrameBuffer;
   stop(): void;
@@ -32,6 +49,8 @@ export interface CameraController {
   attachVideo?(el: HTMLVideoElement): void;
   /** Menghentikan perekaman video (bila aktif) dan mengembalikan berkasnya. */
   stopVideo?(): Promise<{ bytes: Uint8Array; mime: string } | null>;
+  /** Keadaan perekaman video berjalan; absen bila video tak direkam. */
+  videoStatus?(): VideoStatus;
 }
 
 /** Memilih tipe video yang didukung peramban; null bila MediaRecorder tak ada. */
@@ -51,7 +70,13 @@ function pickVideoMime(): string | null {
 /** Kamera perangkat sungguhan: memasang aliran ke elemen video dan mencuplik bingkai. */
 export async function startCamera(
   windowSeconds: number,
-  opts: { recordVideo?: boolean } = {},
+  opts: {
+    recordVideo?: boolean;
+    /** Batas keras besar video; setelah tercapai video berhenti, survei jalan terus. */
+    videoMaxBytes?: number;
+    /** Dipanggil sekali saat batas tercapai (untuk memberi tahu operator). */
+    onVideoLimit?: (bytes: number) => void;
+  } = {},
 ): Promise<CameraController> {
   const buffer = new RollingFrameBuffer(windowSeconds);
 
@@ -69,12 +94,29 @@ export async function startCamera(
   // Perekaman video mentah opsional (beriringan dengan cuplikan bingkai).
   let recorder: MediaRecorder | null = null;
   const chunks: BlobPart[] = [];
+  let videoBytes = 0;
+  let videoTruncated = false;
   const videoMime = opts.recordVideo ? pickVideoMime() : null;
   if (videoMime) {
     try {
-      recorder = new MediaRecorder(stream, { mimeType: videoMime });
+      recorder = new MediaRecorder(stream, { mimeType: videoMime, videoBitsPerSecond: VIDEO_BITRATE });
       recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) chunks.push(e.data);
+        if (!e.data || e.data.size === 0) return;
+        chunks.push(e.data);
+        videoBytes += e.data.size;
+        // Batas ukuran: hentikan VIDEO saja, jangan sentuh survei. Kehilangan
+        // rekaman visual jauh lebih ringan daripada kehilangan seluruh data IRI
+        // karena tab kehabisan memori.
+        if (opts.videoMaxBytes && videoBytes >= opts.videoMaxBytes && !videoTruncated) {
+          videoTruncated = true;
+          try {
+            const rec = recorder;
+            if (rec && rec.state === "recording") rec.stop();
+          } catch {
+            /* abaikan */
+          }
+          opts.onVideoLimit?.(videoBytes);
+        }
       };
       recorder.start(1000); // kumpulkan potongan tiap detik agar aman jika terputus
     } catch {
@@ -115,6 +157,13 @@ export async function startCamera(
       el.muted = true;
       el.playsInline = true;
       el.play().catch(() => undefined);
+    },
+    videoStatus() {
+      return {
+        bytes: videoBytes,
+        active: !!recorder && recorder.state === "recording",
+        truncated: videoTruncated,
+      };
     },
     async stopVideo() {
       if (!recorder || !videoMime) return null;

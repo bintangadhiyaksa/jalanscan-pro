@@ -17,10 +17,14 @@ import type {
   StoredCalibration,
   PhotoMeta,
   AppSettings,
+  Arah,
 } from "./types";
 
 const DB_NAME = "jalanscan";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
+
+/** Kunci tunggal titik simpan; satu perangkat hanya merekam satu sesi pada satu saat. */
+const CHECKPOINT_ID = "aktif";
 
 type IdentityRecord = Identity & { saltB64: string; verifier: string };
 interface SealedEnvelope {
@@ -73,6 +77,11 @@ function openDb(): Promise<IDBDatabase> {
       // v2: video mentah per sesi (gumpalan tersegel + MIME tak rahasia).
       if (!db.objectStoreNames.contains("sessionVideos")) {
         db.createObjectStore("sessionVideos", { keyPath: "sessionId" });
+      }
+      // v3: titik simpan rekaman berjalan, agar survei panjang tidak hangus
+      // bila tab tertutup, peramban dimuat ulang, atau ponsel kehabisan memori.
+      if (!db.objectStoreNames.contains("checkpoints")) {
+        db.createObjectStore("checkpoints", { keyPath: "id" });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -316,6 +325,58 @@ export async function getSessionVideo(
   if (!rec) return null;
   const bytes = await vault.openBytes(rec.blob);
   return bytes ? { bytes, mime: rec.mime } : null;
+}
+
+/* --------------------------- titik simpan -------------------------------- */
+
+/**
+ * Titik simpan rekaman yang sedang berjalan.
+ *
+ * Survei jalan berlangsung puluhan menit sambil menyetir; tab yang tertutup,
+ * peramban yang memuat ulang, atau ponsel yang kehabisan memori akan menghanguskan
+ * seluruh perjalanan bila data hanya ada di memori. Titik simpan ditulis berkala
+ * sehingga yang hilang paling banyak beberapa puluh detik terakhir.
+ *
+ * Foto dan video TIDAK ikut disimpan di sini (terlalu besar untuk ditulis ulang
+ * tiap kali); pemulihan menghasilkan sesi berisi data pengukuran saja.
+ */
+export interface CheckpointInfo {
+  sessionId: string;
+  projectId: string;
+  operatorKey: string;
+  arah: Arah;
+  lajur: string;
+  startedAt: number;
+  savedAt: number;
+  distanceM: number;
+  sampleCount: number;
+}
+
+export interface RecordingCheckpoint {
+  info: CheckpointInfo;
+  samples: Sample[];
+  bumps: BumpEvent[];
+}
+
+export async function saveCheckpoint(vault: Vault, cp: RecordingCheckpoint): Promise<void> {
+  const sealed = await vault.seal(cp);
+  await tx("checkpoints", "readwrite", (s) => s.put({ id: CHECKPOINT_ID, sealed }));
+}
+
+export async function loadCheckpoint(vault: Vault): Promise<RecordingCheckpoint | null> {
+  const rec = await tx<{ sealed: Sealed } | undefined>("checkpoints", "readonly", (s) =>
+    s.get(CHECKPOINT_ID),
+  );
+  if (!rec) return null;
+  try {
+    return await vault.open<RecordingCheckpoint>(rec.sealed);
+  } catch {
+    return null; // disegel operator lain / rusak — perlakukan sebagai tiada
+  }
+}
+
+export async function clearCheckpoint(): Promise<void> {
+  await tx("checkpoints", "readwrite", (s) => s.delete(CHECKPOINT_ID)).catch(() => {});
 }
 
 /* ----------------------------- kalibrasi --------------------------------- */

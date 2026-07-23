@@ -142,6 +142,21 @@ export function Settings({ nav }: { nav: Nav }) {
               <input type="range" min={0} max={2000} step={100} value={settings.photoIntervalM} onChange={(e) => updateSettings({ photoIntervalM: Number(e.target.value) })} />
             </Field>
             <Toggle label="Simpan video mentah" hint="Selain data terekap. Menambah ukuran ekspor secara signifikan." checked={settings.saveVideo} onChange={(v) => updateSettings({ saveVideo: v })} />
+            {settings.saveVideo && (
+              <Field
+                label={`Batas ukuran video ${settings.videoMaxMb} MB`}
+                hint="Video ditahan di memori sampai sesi berhenti. Saat batas tercapai, video berhenti sendiri — pengukuran IRI dan foto tetap jalan. Pada 2,5 Mbps, 300 MB ≈ 16 menit."
+              >
+                <input
+                  type="range"
+                  min={50}
+                  max={1000}
+                  step={50}
+                  value={settings.videoMaxMb}
+                  onChange={(e) => updateSettings({ videoMaxMb: Number(e.target.value) })}
+                />
+              </Field>
+            )}
             <Toggle
               label="Notifikasi gawat darurat"
               hint="Getar kuat + notifikasi saat lubang BERAT terdeteksi ketika merekam."
