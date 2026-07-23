@@ -1,7 +1,9 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useApp } from "@/state/AppContext";
 import { Field, TopBar, Toggle, Segmented, Eyebrow } from "@/components/ui";
+import { storageInfo, requestPersistence, formatBytes, type StorageInfo } from "@/lib/storage";
 import { hasGoogleMaps } from "@/lib/maps/google";
 import { planShot } from "@/lib/core/geometry";
 import { requestNotify } from "@/lib/notify";
@@ -9,6 +11,10 @@ import type { Nav } from "./nav";
 
 export function Settings({ nav }: { nav: Nav }) {
   const { settings, updateSettings, identity, logout, replayTutorial } = useApp();
+  const [store, setStore] = useState<StorageInfo>({ usage: null, quota: null, free: null, persisted: false });
+  useEffect(() => {
+    storageInfo().then(setStore);
+  }, []);
   if (!settings) return null;
 
   const th = settings.thresholds;
@@ -261,6 +267,32 @@ export function Settings({ nav }: { nav: Nav }) {
               </ol>
             </details>
           </section>
+
+          <div className="card card-pad">
+            <div className="label" style={{ marginBottom: 6 }}>Penyimpanan perangkat</div>
+            <div className="mono" style={{ fontSize: "0.78rem", display: "flex", gap: 14, flexWrap: "wrap" }}>
+              <span>terpakai <b>{formatBytes(store.usage)}</b></span>
+              <span>sisa <b>{formatBytes(store.free)}</b></span>
+              <span className="muted">kuota {formatBytes(store.quota)}</span>
+            </div>
+            <div className="muted" style={{ fontSize: "0.73rem", marginTop: 6, lineHeight: 1.55 }}>
+              {store.persisted
+                ? "Data ditandai TETAP — peramban tidak akan menghapusnya sendiri saat ruang menipis."
+                : "Data BELUM ditandai tetap. Peramban boleh menghapus seluruh hasil survei saat ruang menipis, tanpa peringatan."}
+            </div>
+            {!store.persisted && (
+              <button
+                className="btn btn-block"
+                style={{ marginTop: 8, minHeight: 40 }}
+                onClick={async () => {
+                  await requestPersistence();
+                  setStore(await storageInfo());
+                }}
+              >
+                Amankan data di perangkat ini
+              </button>
+            )}
+          </div>
 
           <div className="card card-pad" style={{ display: "flex", alignItems: "center", gap: "0.7rem" }}>
             <div style={{ flex: 1 }}>

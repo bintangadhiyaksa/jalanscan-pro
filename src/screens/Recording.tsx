@@ -18,6 +18,7 @@ import {
 } from "@/lib/sensors/stream";
 import { requestMotion } from "@/lib/sensors/permissions";
 import { notify } from "@/lib/notify";
+import { storageInfo, judgeStorage, requestPersistence, type StorageVerdict } from "@/lib/storage";
 import { stampPhoto, clockOf } from "@/lib/recording/stamp";
 import { Recorder, type LiveTelemetry, type PhotoCapture } from "@/lib/recording/recorder";
 import { startCamera, startSimulatedCamera, type CameraController } from "@/lib/recording/camera";
@@ -67,6 +68,11 @@ export function Recording({
   const [sensorError, setSensorError] = useState<string | null>(null);
   const [videoNote, setVideoNote] = useState<string | null>(null);
   const [videoMb, setVideoMb] = useState<number | null>(null);
+  const [storage, setStorage] = useState<{ verdict: StorageVerdict; message: string; persisted: boolean }>({
+    verdict: "tidak_diketahui",
+    message: "Memeriksa ruang penyimpanan…",
+    persisted: false,
+  });
 
   const sourceRef = useRef<SensorSource | null>(null);
   const cameraRef = useRef<CameraController | null>(null);
@@ -83,6 +89,23 @@ export function Recording({
   useEffect(() => {
     if (vault) getProject(vault, projectId).then((p) => p && setProject(p));
   }, [vault, projectId]);
+
+  // Ruang penyimpanan diperiksa SEBELUM berangkat: gagal menyimpan di ujung
+  // perjalanan berarti seluruh survei terbuang percuma.
+  useEffect(() => {
+    if (phase !== "idle") return;
+    storageInfo().then((info) => {
+      const j = judgeStorage(info.free);
+      setStorage({ ...j, persisted: info.persisted });
+    });
+  }, [phase]);
+
+  const askPersistence = async () => {
+    const ok = await requestPersistence();
+    const info = await storageInfo();
+    const j = judgeStorage(info.free);
+    setStorage({ ...j, persisted: ok || info.persisted });
+  };
 
   useEffect(() => {
     const nav2 = navigator as Navigator & { getBattery?: () => Promise<{ level: number; addEventListener: (e: string, cb: () => void) => void }> };
@@ -639,9 +662,45 @@ export function Recording({
       {/* Tombol aksi */}
       <div style={{ position: "relative", padding: "0 0.9rem calc(0.9rem + var(--safe-b))" }}>
         {phase === "idle" && (
-          <button className="btn btn-primary btn-block btn-lg" onClick={start}>
-            ● Mulai rekam
-          </button>
+          <>
+            <div className="card card-pad" style={{ marginBottom: "0.6rem" }}>
+              <div className="label" style={{ marginBottom: 6 }}>Periksa sebelum berangkat</div>
+              <Check ok={!!calibration} label="Terkalibrasi" detail={calibration ? new Date(calibration.completedAt).toLocaleString("id-ID") : "belum — kembali dan kalibrasi dulu"} />
+              <Check
+                ok={!settings?.demoMode}
+                label={settings?.demoMode ? "MODE DEMO menyala" : "Mode sensor asli"}
+                detail={settings?.demoMode ? "hasil akan berupa data simulasi, bukan jalan sungguhan" : "sensor perangkat dipakai"}
+              />
+              <Check
+                ok={storage.verdict === "cukup"}
+                warn={storage.verdict === "menipis" || storage.verdict === "tidak_diketahui"}
+                label="Ruang penyimpanan"
+                detail={storage.message}
+              />
+              <Check
+                ok={storage.persisted}
+                warn={!storage.persisted}
+                label={storage.persisted ? "Data ditandai tetap" : "Data belum ditandai tetap"}
+                detail={
+                  storage.persisted
+                    ? "aman dari pembersihan otomatis peramban"
+                    : "peramban boleh menghapusnya saat ruang menipis — ketuk untuk meminta izin"
+                }
+                onClick={storage.persisted ? undefined : askPersistence}
+              />
+              {battery != null && (
+                <Check
+                  ok={battery > 0.35}
+                  warn={battery > 0.15 && battery <= 0.35}
+                  label={`Baterai ${Math.round(battery * 100)}%`}
+                  detail={battery > 0.35 ? "cukup untuk survei panjang" : "sambungkan pengisi daya — layar menyala terus saat merekam"}
+                />
+              )}
+            </div>
+            <button className="btn btn-primary btn-block btn-lg" onClick={start}>
+              ● Mulai rekam
+            </button>
+          </>
         )}
         {phase === "recording" && (
           <button
@@ -668,6 +727,37 @@ function formatMm(mm: number): string {
   if (v >= 100) return `${(v / 10).toFixed(1)} cm`;
   if (v >= 10) return `${v.toFixed(0)} mm`;
   return `${v.toFixed(1)} mm`;
+}
+
+/** Satu baris daftar periksa pra-berangkat; dapat diketuk bila ada tindakannya. */
+function Check({
+  ok, warn, label, detail, onClick,
+}: {
+  ok: boolean;
+  warn?: boolean;
+  label: string;
+  detail: string;
+  onClick?: () => void;
+}) {
+  const color = ok ? "var(--baik)" : warn ? "var(--sedang)" : "var(--berat)";
+  const body = (
+    <div style={{ display: "flex", gap: 8, alignItems: "flex-start", padding: "0.3rem 0" }}>
+      <span style={{ color, fontSize: "0.9rem", lineHeight: 1.3, flexShrink: 0 }}>{ok ? "✓" : warn ? "!" : "✕"}</span>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: "0.8rem", fontWeight: 550 }}>{label}</div>
+        <div className="muted" style={{ fontSize: "0.71rem", lineHeight: 1.45 }}>{detail}</div>
+      </div>
+    </div>
+  );
+  if (!onClick) return body;
+  return (
+    <button
+      onClick={onClick}
+      style={{ display: "block", width: "100%", textAlign: "left", background: "none", border: "none", color: "inherit", font: "inherit", cursor: "pointer", padding: 0 }}
+    >
+      {body}
+    </button>
+  );
 }
 
 function MiniStat({ label, value }: { label: string; value: string }) {
