@@ -84,7 +84,20 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore("checkpoints", { keyPath: "id" });
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    // Peningkatan versi tertahan bila tab lain masih memegang versi lama. Tanpa
+    // penanganan ini, aplikasi menggantung diam-diam tanpa pesan apa pun.
+    req.onblocked = () =>
+      reject(
+        new Error(
+          "Basis data sedang dipakai tab lain dengan versi lama. Tutup tab JalanScan yang lain lalu muat ulang halaman ini.",
+        ),
+      );
+    req.onsuccess = () => {
+      const db = req.result;
+      // Bila tab lain meningkatkan versi, lepaskan koneksi ini agar tak menghambat.
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
   });
   return dbPromise;
